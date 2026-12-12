@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 檢查 Bash 語法
+        run: |
+          for f in scripts/*.sh; do /bin/bash -n "$f" || exit 1; done
+      - name: 測試
+        run: swift test
+      - name: 檢查 App 資訊與圖像
+        run: |
+          plutil -lint Resources/Info.plist
+          python3 -m json.tool Resources/Underbar.icon/icon.json >/dev/null
+          /bin/bash scripts/build-app.sh
+      - name: 檢查隱私資訊
+        run: /bin/bash scripts/check-privacy.sh
+      - name: 確認更新版號
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: /bin/bash scripts/check-version-bump.sh "origin/$BASE_REF"

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hant</string>
+    <key>CFBundleDisplayName</key><string>Underbar</string>
+    <key>CFBundleName</key><string>Underbar</string>
+    <key>CFBundleExecutable</key><string>Underbar</string>
+    <key>CFBundleIdentifier</key><string>org.machelpdesk.SecondRow</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.1</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>LSMinimumSystemVersion</key><string>27.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>Underbar 使用輔助使用權限找出放不下的選單列圖示，並在你點選時開啟原本的選單。</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 MacHelpdesk</string>
+</dict>
+</plist>

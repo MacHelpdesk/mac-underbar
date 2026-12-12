@@ -1,0 +1,3 @@
+# GitHub 的 Xcode 27 映像已提供此標籤，舊版 actionlint 尚未列入。
+self-hosted-runner:
+  labels: [xcode-27]

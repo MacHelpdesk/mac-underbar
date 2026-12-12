@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+.release/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+*.log
+*.tmp
+spacing.plist
