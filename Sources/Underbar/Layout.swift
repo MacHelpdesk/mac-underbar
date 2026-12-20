@@ -60,8 +60,8 @@ struct RowLayout: Equatable, Sendable {
     init(menu: MenuBar, screen: CGRect, pointer: CGPoint, count: Int, spacing: Int = 8) {
         let available = max(1, screen.width - 16 - 2 * Self.inset - Self.controls)
         let n = CGFloat(max(1, count))
-        // 保留選定的間距。放不下時捲動，避免「寬鬆」和「最小」看起來一樣。
-        slot = 28 + CGFloat(min(24, max(0, spacing)))
+        // 保留選定的間距，放不下時讓使用者捲動。
+        slot = 28 + CGFloat(IconSpacing.clamped(spacing))
         contentWidth = n * slot
         let width = min(available, contentWidth) + 2 * Self.inset + Self.controls
         let x = max(screen.minX + 8, min(round(pointer.x - width / 2), screen.maxX - 8 - width))
