@@ -3,7 +3,7 @@ import Foundation
 /// 用 0.1 秒為單位儲存，讓滑桿與上下箭頭使用相同的整數刻度。
 enum HoverDelay {
     static let range = 1...30
-    static let defaultTenths = 10
+    static let defaultTenths = 3
 
     static func duration(tenths: Int) -> Duration {
         .milliseconds(100 * (range.contains(tenths) ? tenths : defaultTenths))

@@ -2,7 +2,7 @@
 
 游標在 Mac 選單列右上角停留，放不下的圖示就會排在下方。移開就會收起。想往左展開，仍然可以點 macOS 原本的雙箭頭。
 
-**[下載「安裝 Underbar」0.1.5](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.5/Underbar-0.1.5.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.5/Underbar-0.1.5.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
+**[下載「安裝 Underbar」0.1.6](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.6/Underbar-0.1.6.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.6/Underbar-0.1.6.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
 
 <img src="docs/underbar.png" alt="Underbar 設定視窗，可調整停留時間、選單列間距與第二排間距" width="444">
 
@@ -12,7 +12,7 @@ Underbar 不占用 Dock 或選單列的位置，也不需要螢幕錄製權限�
 
 需要配備 Apple 晶片、執行 macOS 27 或以上版本的 Mac。
 
-1. 解壓縮 `Underbar-0.1.5.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
+1. 解壓縮 `Underbar-0.1.6.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
 2. 若出現提示，按「開啟輔助使用設定…」，在「系統設定」→「隱私權與安全性」→「輔助使用」中允許 Underbar。無須開啟螢幕錄製。
 3. 將游標移到選單列右上角。如果圖示都放得下，Underbar 會留在背景待命。
 
@@ -35,7 +35,7 @@ Underbar 不占用 Dock 或選單列的位置，也不需要螢幕錄製權限�
 
 ## 停留時間
 
-從 0.1.4 起，游標停在狀態圖示區 **1 秒** 後才會展開第二排。在圖示之間移動會繼續計時。移出圖示區或按下滑鼠會取消計時，再次移入時重新計算。點選雙箭頭仍可直接往左展開。
+從 0.1.6 起，游標在狀態圖示區**預設停留 0.3 秒**就會展開第二排。升級時會保留已儲存的自訂秒數。在圖示之間移動會繼續計時。移出圖示區或按下滑鼠會取消計時，再次移入時重新計算。點選雙箭頭仍可直接往左展開。
 
 點齒輪或再開啟一次 Underbar，拖曳「停留時間」滑桿，或用上下箭頭微調。範圍為 0.1 至 3 秒，每次調整 0.1 秒。按「套用」後立即生效，按「取消調整」或關閉視窗會保留原值。「還原間距」不會更動停留時間。
 
@@ -80,9 +80,11 @@ open .build/Underbar.app
 - `scripts/release.sh --sign-only` 執行測試、編譯與正式簽章，不會上傳。
 - 設定環境變數 `NOTARY_PROFILE` 後執行 `scripts/release.sh --notarize`。腳本先送 Underbar 公證並附上票證，再將它放入安裝程式，簽署安裝程式後送交第二次公證。最後從 ZIP 重新解壓縮，分別檢查兩者的簽章、票證與 Gatekeeper 結果。
 - 若已送出公證但等待中斷，使用同一個設定檔執行 `scripts/release.sh --resume`，接續已送出的申請並完成剩餘的封裝與公證。
-- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.1.5.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
+- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.1.6.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
 
 ## 驗證範圍
+
+- 在 macOS 27.4 以獨立的偏好設定測試 0.1.6。確認初次開啟與取消調整都顯示 0.3 秒，調整後可儲存並重新讀取。測試也涵蓋保留舊版已記錄的 1 秒與其他自訂值。
 
 - 在 macOS 27.4 用 0.1.5 的安裝程式更新個人「應用程式」資料夾中的 0.1.4。確認同時執行的相同下載副本已結束、新版從原位置啟動、設定檔未變，重跑同版也不會重新啟動。另在暫存資料夾驗證兩種安裝位置、拒絕降版，以及模擬新版啟動失敗後回復舊版。共用資料夾的實際權限提示尚未逐一實測。
 - 在 macOS 27.4 的內建顯示器上實測 0.1.4。短暫滑過不展開，移出再移入會重新計時，游標移進第二排後仍可繼續操作。另以獨立設定測試滑桿、每次微調 0.1 秒、取消調整與套用後重新讀取。

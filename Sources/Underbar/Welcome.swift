@@ -185,6 +185,7 @@ private struct SettingSlider: View {
 
     var body: some View {
         let bounds = Double(range.lowerBound)...Double(range.upperBound)
+        let defaultSeconds = Double(HoverDelay.defaultTenths) / 10
         let value =
             unit == .points
             ? Text("\(selection) 點")
@@ -197,7 +198,11 @@ private struct SettingSlider: View {
             .labelsHidden()
             .accessibilityLabel(Text(label))
             .accessibilityValue(value)
-            .help(unit == .points ? "拖曳調整 0 至 24 點，按「套用」儲存。" : "游標在狀態圖示區停留多久才展開第二排，預設為 1 秒。")
+            .help(
+                unit == .points
+                    ? Text("拖曳調整 0 至 24 點，按「套用」儲存。")
+                    : Text("游標在狀態圖示區停留多久才展開第二排，預設為 \(defaultSeconds, format: .number) 秒。")
+            )
             value
                 .monospacedDigit()
                 .frame(minWidth: 42, alignment: .trailing)
