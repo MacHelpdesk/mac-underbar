@@ -4,6 +4,11 @@ import AppKit
 final class BarController {
     private let access = MenuAccess()
     var spacing = SpacingStore.fallback
+    var hoverDelay = HoverDelay.duration(tenths: HoverDelay.defaultTenths) {
+        didSet {
+            if hoverDelay != oldValue && !panel.isVisible { dismiss() }
+        }
+    }
     var openSettings: (() -> Void)? {
         didSet {
             panel.openSettings = { [weak self] in
@@ -16,6 +21,7 @@ final class BarController {
     private var monitors: [Any] = []
     private var screens: [CGRect] = []
     private var primaryHeight: CGFloat = 0
+    private var hover: HoverSession?
     private var hoverTask: Task<Void, Never>?
     private var clickTask: Task<Void, Never>?
     private var nativeTask: Task<Void, Never>?
@@ -84,14 +90,45 @@ final class BarController {
         }
 
         if screen == nil { blockUntilExit = false }
-        guard let screen, !blockUntilExit, hoverTask == nil, clickTask == nil,
+        // 展開後交給 RowLayout 判斷，讓游標能穿過兩排之間的空隙。
+        guard !panel.isVisible else { return }
+        guard let screen, !blockUntilExit, clickTask == nil,
             native == nil, NSEvent.pressedMouseButtons == 0
-        else { return }
+        else {
+            if hover != nil { dismiss() }
+            return
+        }
+        if hover?.screen != screen {
+            dismiss()
+            hover = HoverSession(screen: screen, delay: hoverDelay)
+        }
+        hover?.move(to: point)
+        guard hover?.deadline != nil else {
+            hoverTask?.cancel()
+            hoverTask = nil
+            return
+        }
+        guard hoverTask == nil else { return }
         hoverTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled, let self else { return }
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.hoverTask = nil } }
+            if self.hover?.menu == nil {
+                // 略過快速滑過的游標。先查範圍，滿足停留時間後才讀取各個圖示。
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                let menu = await self.access.read(on: screen)?.menu
+                guard !Task.isCancelled else { return }
+                guard let menu, !menu.expanded else {
+                    self.hover = nil
+                    return
+                }
+                self.hover?.resolve(menu, pointer: self.pointer)
+            }
+            guard let deadline = self.hover?.deadline else { return }
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
             await self.showWhileHovering(on: screen)
-            if !Task.isCancelled { self.hoverTask = nil }
+            if !Task.isCancelled { self.hover = nil }
         }
     }
 
@@ -99,7 +136,7 @@ final class BarController {
         let p = pointer
         guard screen.contains(p), p.y < screen.minY + 48, NSEvent.pressedMouseButtons == 0,
             let snapshot = await access.read(on: screen, pointer: p),
-            !Task.isCancelled, !snapshot.items.isEmpty,
+            !Task.isCancelled, NSEvent.pressedMouseButtons == 0, !snapshot.items.isEmpty,
             snapshot.menu.isOverStatusItems(pointer), !Self.hasMenu(attachedTo: snapshot.menu)
         else { return }
 
@@ -126,6 +163,7 @@ final class BarController {
     }
 
     private func dismiss() {
+        hover = nil
         hoverTask?.cancel()
         hoverTask = nil
         if panel.isVisible { panel.dismiss() }

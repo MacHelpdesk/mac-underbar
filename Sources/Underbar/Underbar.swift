@@ -55,8 +55,13 @@ final class Underbar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !model.authorized { NSApp.terminate(nil) }
     }
 
+    private func updateSettings() {
+        controller.spacing = model.spacing.rowCurrent
+        controller.hoverDelay = HoverDelay.duration(tenths: model.spacing.delayCurrent)
+    }
+
     private func refreshPermission() {
-        controller.spacing = model.spacing.current
+        updateSettings()
         model.authorized = AXIsProcessTrusted()
         if model.authorized { controller.start() } else { controller.stop() }
     }
@@ -66,8 +71,7 @@ final class Underbar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         refreshPermission()
         if welcome == nil {
             let view = Welcome(model: model) { [weak self] in
-                guard let self else { return }
-                self.controller.spacing = self.model.spacing.current
+                self?.updateSettings()
             } finish: { [weak self] in
                 self?.welcome?.close()
             }

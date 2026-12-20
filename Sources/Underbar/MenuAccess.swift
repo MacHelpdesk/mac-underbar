@@ -121,7 +121,25 @@ actor MenuAccess {
         AXUIElementPerformAction(host.indicator, kAXPressAction as CFString)
     }
 
-    private func host(on screen: CGRect) -> Host? {
+    /// 只列出選單列的擁有者，不讀 App 的視窗或選單內容。沒有雙箭頭時也可以調間距。
+    func statusItemOwners() -> Set<pid_t> {
+        guard let agent = menuAgent() else { return [] }
+        var owners = Set<pid_t>()
+        for window in agent.elements(kAXWindowsAttribute) {
+            guard let frame = window.frame, frame.width > 300, (12...80).contains(frame.height) else { continue }
+            for item in window.elements(kAXChildrenAttribute) {
+                let fields = item.fields([kAXRoleAttribute, kAXChildrenAttribute])
+                guard fields.count == 2, fields[0] as? String == kAXGroupRole,
+                    let pid = (fields[1] as? [AXUIElement])?.first?.pid,
+                    pid > 0, pid != agent.pid
+                else { continue }
+                owners.insert(pid)
+            }
+        }
+        return owners
+    }
+
+    private func menuAgent() -> AXUIElement? {
         guard AXIsProcessTrusted(),
             let pid = NSRunningApplication.runningApplications(
                 withBundleIdentifier: "com.apple.MenuBarAgent"
@@ -129,6 +147,11 @@ actor MenuAccess {
         else { return nil }
         let agent = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(agent, 0.15)
+        return agent
+    }
+
+    private func host(on screen: CGRect) -> Host? {
+        guard let agent = menuAgent(), let pid = agent.pid else { return nil }
         for window in agent.elements(kAXWindowsAttribute) {
             guard let frame = window.frame, abs(frame.minY - screen.minY) < 3,
                 frame.width > screen.width * 0.7, screen.contains(frame.center)

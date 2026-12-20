@@ -3,10 +3,14 @@ import SwiftUI
 
 @MainActor @Observable
 final class WelcomeModel {
-    let spacing = SpacingSettings()
+    let spacing: SpacingSettings
     var authorized = false
     var loginStatus = SMAppService.mainApp.status
     var loginError = false
+
+    init(spacing: SpacingSettings = SpacingSettings()) {
+        self.spacing = spacing
+    }
 
     func reload() {
         spacing.reload()
@@ -40,12 +44,12 @@ final class WelcomeModel {
 
 struct Welcome: View {
     let model: WelcomeModel
-    let spacingChanged: () -> Void
+    let settingsChanged: () -> Void
     let finish: () -> Void
 
     var body: some View {
         VStack(spacing: 19) {
-            GesturePreview(spacing: CGFloat(max(0, min(16, model.spacing.selection))))
+            GesturePreview(menuSpacing: model.spacing.menuSelection, rowSpacing: model.spacing.rowSelection)
                 .background {
                     RadialGradient(
                         colors: [.blue.opacity(0.16), .cyan.opacity(0.06), .clear],
@@ -55,9 +59,9 @@ struct Welcome: View {
                     .scaleEffect(x: 1.6, y: 1)
                     .allowsHitTesting(false)
                 }
-            Explanation()
+            Explanation(delayTenths: model.spacing.delaySelection)
             if model.authorized {
-                SpacingControls(settings: model.spacing, changed: spacingChanged)
+                RowControls(settings: model.spacing, changed: settingsChanged)
                 RunningControls(model: model)
             } else {
                 Text("請在「輔助使用」中允許 \(Product.name) 操作選單列。\n不需要螢幕錄製權限。")
@@ -72,9 +76,10 @@ struct Welcome: View {
                     .buttonStyle(.bordered)
                 if model.authorized {
                     Button(model.spacing.hasChanges ? "套用" : "完成") {
+                        let menuChanged = model.spacing.current != model.spacing.menuSelection
                         if model.spacing.apply() {
-                            spacingChanged()
-                            finish()
+                            settingsChanged()
+                            if !menuChanged { finish() }
                         }
                     }
                     .keyboardShortcut(.defaultAction)
@@ -95,11 +100,14 @@ struct Welcome: View {
 }
 
 private struct Explanation: View {
+    let delayTenths: Int
+
     var body: some View {
         VStack(spacing: 9) {
             Text(verbatim: Product.name)
                 .font(.largeTitle.bold())
-            Text("游標移到右上角，放不下的圖示就會往下展開。\n點選雙箭頭可往左展開。用完會自動收起。")
+            let seconds = Double(delayTenths) / 10
+            Text("游標在右上角停留 \(seconds, format: .number) 秒，第二排就會展開。\n點選雙箭頭可往左展開。用完會自動收起。")
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -107,46 +115,101 @@ private struct Explanation: View {
     }
 }
 
-private struct SpacingControls: View {
+private struct RowControls: View {
     @Bindable var settings: SpacingSettings
     let changed: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text("圖示間距").fontWeight(.medium)
-                Spacer()
-                Picker("圖示間距", selection: $settings.selection) {
-                    Text("最小").tag(0)
-                    Text("緊密").tag(4)
-                    Text("適中").tag(8)
-                    Text("寬鬆").tag(16)
-                    if !SpacingSettings.choices.contains(settings.current) {
-                        Text("目前").tag(settings.current)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            SettingSlider(label: "停留時間", selection: $settings.delaySelection, unit: .tenthsOfASecond)
+            SettingSlider(label: "選單列", selection: $settings.menuSelection)
+            SettingSlider(label: "第二排", selection: $settings.rowSelection)
+
             if let error = settings.error {
                 Text(error).foregroundStyle(.red).font(.callout)
+            } else if settings.menuWasSaved && !settings.hasChanges {
+                Label("已儲存。重新開啟上排的 App 或下次登入後生效。", systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("第二排立即更新。上排需重開 App，系統圖示可能不變。")
+                Text("選單列間距需重開各 App 才生效。其餘設定套用後立即生效。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if settings.canRestore {
-                Button("還原間距") {
-                    settings.restore()
-                    changed()
+            HStack {
+                if settings.hasChanges {
+                    Button("取消調整") { settings.reload() }
+                        .buttonStyle(.link)
+                } else if settings.canRestore {
+                    Button("還原間距") {
+                        settings.restore()
+                        changed()
+                    }
+                    .buttonStyle(.link)
+                } else {
+                    Text("停留時間可調整為 0.1 至 3 秒。").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.link)
-                .font(.callout)
+                Spacer()
+                if settings.hasMenuOverride || settings.menuWasSaved {
+                    ReopenMenu().disabled(settings.hasChanges)
+                }
             }
+            .font(.callout)
+            .frame(minHeight: 21)
         }
         .padding(.vertical, 3)
+    }
+}
+
+private struct SettingSlider: View {
+    enum Unit { case points, tenthsOfASecond }
+
+    let label: LocalizedStringResource
+    @Binding var selection: Int
+    var unit: Unit = .points
+
+    private var range: ClosedRange<Int> {
+        unit == .points ? IconSpacing.range : HoverDelay.range
+    }
+
+    // 舊設定可能超出範圍，只限制控制項位置，不在顯示時改寫原值。
+    private var ticks: Binding<Double> {
+        Binding(
+            get: { Double(min(range.upperBound, max(range.lowerBound, selection))) },
+            set: { selection = Int($0.rounded()) }
+        )
+    }
+
+    var body: some View {
+        let bounds = Double(range.lowerBound)...Double(range.upperBound)
+        let value =
+            unit == .points
+            ? Text("\(selection) 點")
+            : Text("\(Double(selection) / 10, format: .number.precision(.fractionLength(1))) 秒")
+        HStack(spacing: 10) {
+            Text(label).fontWeight(.medium).frame(minWidth: 52, alignment: .leading).accessibilityHidden(true)
+            Slider(value: ticks, in: bounds, step: 1) {
+                Text(label)
+            }
+            .labelsHidden()
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(value)
+            .help(unit == .points ? "拖曳調整 0 至 24 點，按「套用」儲存。" : "游標在狀態圖示區停留多久才展開第二排，預設為 1 秒。")
+            value
+                .monospacedDigit()
+                .frame(minWidth: 42, alignment: .trailing)
+                .accessibilityHidden(true)
+            Stepper(value: ticks, in: bounds, step: 1) {
+                Text(label)
+            }
+            .labelsHidden()
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(value)
+            .help(unit == .points ? "每次調整 1 點" : "每次調整 0.1 秒")
+        }
     }
 }
 
@@ -183,13 +246,14 @@ private struct RunningControls: View {
 
 /// 授權前也能在視窗內試用兩種展開方向。
 private struct GesturePreview: View {
-    let spacing: CGFloat
+    let menuSpacing: Int
+    let rowSpacing: Int
     @State private var toLeft = false
 
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
-                if toLeft { ExtraIcons(spacing: spacing) }
+                if toLeft { ExtraIcons(spacing: menuSpacing) }
                 HStack(spacing: 12) {
                     Button {
                         toLeft.toggle()
@@ -202,19 +266,26 @@ private struct GesturePreview: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(toLeft ? "示範往下展開" : "示範往左展開")
-                    HStack(spacing: 12) {
-                        Image(systemName: "wifi")
-                        Image(systemName: "battery.75percent")
-                        Image(systemName: "switch.2")
-                        Text(verbatim: "9:41").monospacedDigit().fontWeight(.medium)
+                    HStack(spacing: 3 + CGFloat(IconSpacing.clamped(menuSpacing))) {
+                        Image(systemName: "paperplane")
+                        Image(systemName: "square.stack")
+                        Image(systemName: "chart.bar.fill")
                     }
                     .accessibilityHidden(true)
+                    if !toLeft {
+                        HStack(spacing: 10) {
+                            Image(systemName: "wifi")
+                            Image(systemName: "battery.75percent")
+                            Text(verbatim: "9:41").monospacedDigit().fontWeight(.medium)
+                        }
+                        .accessibilityHidden(true)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 38)
                 .background(.background, in: Capsule()).shadow(color: .black.opacity(0.12), radius: 3, y: 1)
             }
-            if !toLeft { ExtraIcons(spacing: spacing) }
+            if !toLeft { ExtraIcons(spacing: rowSpacing) }
         }
         .font(.body.weight(.semibold))
         .frame(maxWidth: .infinity, minHeight: 82, alignment: .top)
@@ -224,10 +295,10 @@ private struct GesturePreview: View {
 }
 
 private struct ExtraIcons: View {
-    let spacing: CGFloat
+    let spacing: Int
 
     var body: some View {
-        HStack(spacing: 3 + spacing) {
+        HStack(spacing: 3 + CGFloat(IconSpacing.clamped(spacing))) {
             Image(systemName: "cloud")
             Image(systemName: "headphones")
             Image(systemName: "moon")
