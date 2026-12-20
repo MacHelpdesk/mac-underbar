@@ -2,21 +2,23 @@
 
 游標在 Mac 選單列右上角停留，放不下的圖示就會排在下方。移開就會收起。想往左展開，仍然可以點 macOS 原本的雙箭頭。
 
-**[下載 Underbar 0.1.4](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.4/Underbar-0.1.4.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.4/Underbar-0.1.4.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
+**[下載「安裝 Underbar」0.1.5](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.5/Underbar-0.1.5.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.1.5/Underbar-0.1.5.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
 
 <img src="docs/underbar.png" alt="Underbar 設定視窗，可調整停留時間、選單列間距與第二排間距" width="444">
 
 Underbar 不占用 Dock 或選單列的位置，也不需要螢幕錄製權限。
 
-## 安裝
+## 安裝或更新
 
 需要配備 Apple 晶片、執行 macOS 27 或以上版本的 Mac。
 
-1. 解壓縮 `Underbar-0.1.4.zip`，將 `Underbar.app` 移到「應用程式」再開啟。發布版已使用 Developer ID 簽章並通過 Apple 公證。
-2. 按「開啟輔助使用設定…」，在「系統設定」→「隱私權與安全性」→「輔助使用」中允許 Underbar。無須開啟螢幕錄製。
+1. 解壓縮 `Underbar-0.1.5.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
+2. 若出現提示，按「開啟輔助使用設定…」，在「系統設定」→「隱私權與安全性」→「輔助使用」中允許 Underbar。無須開啟螢幕錄製。
 3. 將游標移到選單列右上角。如果圖示都放得下，Underbar 會留在背景待命。
 
-如果你之前用過本機臨時簽章版，請先結束舊版，再把正式版放在同一位置。若 macOS 仍記著舊版的授權，請在「輔助使用」中重新加入新版 Underbar。
+**已經裝過正式版**就直接開啟安裝程式。它會在個人或共用「應用程式」資料夾找到 `Underbar.app`，正常結束舊版、在原位置取代並開啟新版，保留原有設定。若新版無法啟動，會嘗試換回舊版。首次安裝會放在個人「應用程式」資料夾。安裝完成後可刪除下載的安裝程式。
+
+若兩個資料夾都有 Underbar、同名檔案的簽章不符、已安裝較新版本或沒有寫入權限，安裝程式會停止，不會另裝一份。若使用過本機臨時簽章版，請先結束它，將舊版另行備份並移出安裝位置，再開啟安裝程式。若 macOS 仍記著舊版的授權，請在「輔助使用」中重新加入新版 Underbar。
 
 ## 使用方式
 
@@ -69,19 +71,20 @@ swift test
 open .build/Underbar.app
 ```
 
-自行編譯預設使用本機臨時簽章。程式碼或簽章變更後，macOS 可能要求重新授權「輔助使用」。
+自行編譯預設使用本機臨時簽章。程式碼或簽章變更後，macOS 可能要求重新授權「輔助使用」。建置 App 後可執行 `/bin/bash scripts/build-installer.sh` 測試封裝。安裝程式只接受與自身同一開發團隊的正式簽章版，臨時簽章版請直接開啟 App。
 
 ### 維護者發布流程
 
 需要有效的 Developer ID Application 憑證，以及已設好的 `notarytool` 鑰匙圈設定檔。若有多張憑證，請用 `SIGN_IDENTITY` 指定要使用的憑證。請勿將帳號、金鑰或公證紀錄加入 Git。
 
 - `scripts/release.sh --sign-only` 執行測試、編譯與正式簽章，不會上傳。
-- 設定環境變數 `NOTARY_PROFILE` 後執行 `scripts/release.sh --notarize`，將簽章版 ZIP 送至 Apple。腳本會檢查公證結果、附上票證、再次封裝，並重新解壓驗證簽章、票證與 Gatekeeper。
-- 若已送出公證但等待中斷，使用同一個設定檔執行 `scripts/release.sh --resume`。
-- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.1.4.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
+- 設定環境變數 `NOTARY_PROFILE` 後執行 `scripts/release.sh --notarize`。腳本先送 Underbar 公證並附上票證，再將它放入安裝程式，簽署安裝程式後送交第二次公證。最後從 ZIP 重新解壓縮，分別檢查兩者的簽章、票證與 Gatekeeper 結果。
+- 若已送出公證但等待中斷，使用同一個設定檔執行 `scripts/release.sh --resume`，接續已送出的申請並完成剩餘的封裝與公證。
+- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.1.5.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
 
 ## 驗證範圍
 
+- 在 macOS 27.4 用 0.1.5 的安裝程式更新個人「應用程式」資料夾中的 0.1.4。確認同時執行的相同下載副本已結束、新版從原位置啟動、設定檔未變，重跑同版也不會重新啟動。另在暫存資料夾驗證兩種安裝位置、拒絕降版，以及模擬新版啟動失敗後回復舊版。共用資料夾的實際權限提示尚未逐一實測。
 - 在 macOS 27.4 的內建顯示器上實測 0.1.4。短暫滑過不展開，移出再移入會重新計時，游標移進第二排後仍可繼續操作。另以獨立設定測試滑桿、每次微調 0.1 秒、取消調整與套用後重新讀取。
 - 在 macOS 27.3、Apple 晶片內建顯示器上，以測試用的選單列項目實測滑入、跨排移動、離開收起、點開原選單、往左展開與使用後收起。
 - 以獨立的 AppKit 測試程式設定啟動參數，確認 16 點的圖示設為 1、3、5、11、17、23、24 點間距後，寬度分別為 17、19、21、27、33、39、40 點。另以獨立測試 App 確認正常結束並重新開啟後，會套用新的選單列間距。

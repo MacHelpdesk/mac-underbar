@@ -7,6 +7,8 @@ let package = Package(
     platforms: [.macOS("27.0")],
     targets: [
         .executableTarget(name: "Underbar"),
+        .executableTarget(name: "UnderbarInstaller"),
         .testTarget(name: "UnderbarTests", dependencies: ["Underbar"]),
+        .testTarget(name: "UnderbarInstallerTests", dependencies: ["UnderbarInstaller"]),
     ]
 )

@@ -24,6 +24,7 @@ jobs:
           plutil -lint Resources/Info.plist
           python3 -m json.tool Resources/Underbar.icon/icon.json >/dev/null
           /bin/bash scripts/build-app.sh
+          /bin/bash scripts/build-installer.sh
       - name: 檢查隱私資訊
         run: /bin/bash scripts/check-privacy.sh
       - name: 確認更新版號
