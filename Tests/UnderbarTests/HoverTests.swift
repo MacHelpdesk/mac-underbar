@@ -12,13 +12,13 @@ struct HoverTests {
     private let icon = CGPoint(x: 1100, y: 10)
     private let start = ContinuousClock.now
 
-    @Test func waitsOneSecondWithoutRestartingBetweenIcons() {
+    @Test func waitsThreeTenthsWithoutRestartingBetweenIcons() {
         var hover = HoverSession(screen: screen, delay: HoverDelay.duration(tenths: HoverDelay.defaultTenths))
         hover.move(to: icon, at: start)
         hover.move(to: CGPoint(x: 1095, y: 12), at: start + .milliseconds(70))
         hover.resolve(menu, pointer: icon, at: start + .milliseconds(100))
-        hover.move(to: menu.indicator.center, at: start + .milliseconds(950))
-        #expect(hover.deadline == start + .seconds(1))
+        hover.move(to: menu.indicator.center, at: start + .milliseconds(290))
+        #expect(hover.deadline == start + .milliseconds(300))
     }
 
     @Test func enteringFromLeftDuringMenuLookupStartsANewDelay() {
@@ -37,6 +37,12 @@ struct HoverTests {
             #expect(hover.deadline == nil)
             hover.move(to: icon, at: start + .milliseconds(360))
             #expect(hover.deadline == start + .milliseconds(760))
+        }
+    }
+
+    @Test func invalidDurationFallsBackToThreeTenths() {
+        for value in [Int.min, 0, 31, Int.max] {
+            #expect(HoverDelay.duration(tenths: value) == .milliseconds(300))
         }
     }
 

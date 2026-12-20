@@ -379,12 +379,12 @@ struct SpacingTests {
     @Test @MainActor func hoverDelayIsAppliedOnlyOnSaveAndDoesNotOverrideSpacing() throws {
         try withStore { store in
             let settings = SpacingSettings(store: store)
-            #expect(settings.delaySelection == 10)
+            #expect(settings.delaySelection == 3)
             settings.delaySelection = 25
             #expect(settings.hasChanges)
             #expect(!FileManager.default.fileExists(atPath: store.file.path))
             settings.reload()
-            #expect(settings.delaySelection == 10)
+            #expect(settings.delaySelection == 3)
             #expect(!settings.hasChanges)
 
             for value in HoverDelay.range {
@@ -405,11 +405,11 @@ struct SpacingTests {
         }
     }
 
-    @Test @MainActor func restoringSpacingKeepsDelayAndOldBackupsDefaultToOneSecond() throws {
+    @Test @MainActor func restoringSpacingKeepsDelayAndOldBackupsDefaultToThreeTenths() throws {
         try withStore { store in
             try store.apply(7, row: 2)
             let settings = SpacingSettings(store: store)
-            #expect(settings.delayCurrent == 10)
+            #expect(settings.delayCurrent == 3)
             settings.delaySelection = 14
             settings.rowSelection = 8
             try #require(settings.apply())
@@ -418,6 +418,23 @@ struct SpacingTests {
             #expect(settings.rowCurrent == SpacingStore.fallback)
             #expect(!settings.canRestore)
             #expect(SpacingSettings(store: store).delayCurrent == 14)
+        }
+    }
+
+    @Test @MainActor func existingExplicitOneSecondIsNotTreatedAsTheDefault() throws {
+        try withStore { store in
+            try FileManager.default.createDirectory(
+                at: store.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            for value in [1, 3, 10, 30, 0, 31] {
+                let saved = try PropertyListSerialization.data(
+                    fromPropertyList: ["hoverDelayTenths": value, "secondRow": 9], format: .binary, options: 0)
+                try saved.write(to: store.file)
+                let settings = SpacingSettings(store: store)
+                #expect(settings.delayCurrent == ((1...30).contains(value) ? value : 3))
+                #expect(settings.rowCurrent == 9)
+                #expect(!settings.hasChanges)
+                #expect(try Data(contentsOf: store.file) == saved)
+            }
         }
     }
 
@@ -430,7 +447,7 @@ struct SpacingTests {
                 #expect(!settings.apply())
                 #expect(settings.error != nil)
                 #expect(settings.current == SpacingStore.fallback)
-                #expect(settings.delayCurrent == 10)
+                #expect(settings.delayCurrent == 3)
                 #expect(!FileManager.default.fileExists(atPath: store.file.path))
             }
         }
