@@ -47,6 +47,37 @@ struct RowArrangement: Equatable, Codable, Sendable {
         keys.insert(key, at: index)
     }
 
+    /// 插入點採用拖曳前的位置，先扣除左側已選取的項目，避免向右拖曳時偏移。
+    mutating func place(_ group: [RowKey], at position: Int) {
+        var moved = Set<RowKey>()
+        let unique = group.filter { $0.valid && moved.insert($0).inserted }
+        guard !unique.isEmpty else { return }
+        let index = keys.prefix(max(0, position)).filter { !moved.contains($0) }.count
+        keys.removeAll(where: moved.contains)
+        keys.insert(contentsOf: unique, at: index)
+        mode = .selection
+    }
+
+    mutating func add(_ group: [RowKey]) {
+        var seen = Set(keys)
+        let additions = group.filter { $0.valid && seen.insert($0).inserted }
+        guard !group.isEmpty else { return }
+        keys.append(contentsOf: additions)
+        mode = .selection
+    }
+
+    mutating func removeAll(_ selected: Set<RowKey>) {
+        keys.removeAll(where: selected.contains)
+    }
+
+    mutating func step(_ selected: Set<RowKey>, by direction: Int) {
+        guard keys.count > 1, direction == -1 || direction == 1 else { return }
+        let order = direction < 0 ? Array(keys.indices.dropFirst()) : Array(keys.indices.dropLast().reversed())
+        for index in order where selected.contains(keys[index]) && !selected.contains(keys[index + direction]) {
+            keys.swapAt(index, index + direction)
+        }
+    }
+
     mutating func remove(_ key: RowKey) {
         keys.removeAll { $0 == key }
     }
