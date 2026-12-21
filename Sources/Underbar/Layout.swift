@@ -25,7 +25,7 @@ struct MenuBar: Equatable, Sendable {
         }
     }
 
-    /// 有自選項目時，沒有雙箭頭的螢幕也能展開。僅接受同一列的狀態圖示範圍。
+    /// 即使此螢幕沒有雙箭頭，也可能仍有可從其他狀態列補回的按鈕。
     init?(frame: CGRect, statusArea: CGRect) {
         guard frame.width > frame.height, (12...80).contains(frame.height),
             !statusArea.isEmpty, frame.contains(statusArea.center), statusArea.intersects(frame),

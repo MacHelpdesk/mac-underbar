@@ -78,7 +78,7 @@ struct Welcome: View {
                     if model.arrangement.usesSelection {
                         Text("下排已指定 \(model.arrangement.keys.count) 個圖示").foregroundStyle(.secondary)
                     } else {
-                        Text("下排顯示全部收起的圖示").foregroundStyle(.secondary)
+                        Text("下排補齊上排沒顯示的按鈕").foregroundStyle(.secondary)
                     }
                 }
                 .sheet(isPresented: $arranging) {
