@@ -195,6 +195,12 @@ actor MenuAccess {
         return nil
     }
 
+    /// 只讀目前作用中選單列的位置，用於結束短暫切換後的焦點還原。
+    func activeStatusPoint() -> CGPoint? {
+        guard let rect = menuAgent()?.element(kAXExtrasMenuBarAttribute)?.frame, !rect.isEmpty else { return nil }
+        return rect.center
+    }
+
     enum PressResult: Equatable, Sendable {
         case delivered
         case needsDisplay(CGRect)

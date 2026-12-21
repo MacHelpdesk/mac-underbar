@@ -30,6 +30,7 @@ final class BarController {
     private var hoverTask: Task<Void, Never>?
     private var clickTask: Task<Void, Never>?
     private var nativeTask: Task<Void, Never>?
+    private var activationTask: Task<Void, Never>?
     private var native: NativeSession?
     private var blockUntilExit = false
 
@@ -60,6 +61,7 @@ final class BarController {
     }
 
     func stop() {
+        activationTask?.cancel()
         indicator.stop()
         indicator.onClick = nil
         monitors.forEach(NSEvent.removeMonitor)
@@ -87,6 +89,7 @@ final class BarController {
     }
 
     private func handle(_ event: NSEvent) {
+        guard activationTask == nil else { return }
         let point = pointer
         let screen = screens.first { $0.contains(point) && point.y < $0.minY + 48 }
         if event.type != .mouseMoved {
@@ -163,7 +166,8 @@ final class BarController {
 
     /// 只有確認為未展開的系統雙箭頭，才改顯示此螢幕尚未放入下排的項目。
     private func toggleLeft(at point: CGPoint) {
-        guard !monitors.isEmpty, let screen = screens.first(where: { $0.contains(point) }) else { return }
+        guard activationTask == nil, !monitors.isEmpty, let screen = screens.first(where: { $0.contains(point) })
+        else { return }
         let closing = panel.isVisible && panel.side == .left
         dismiss()
         clickTask?.cancel()
@@ -220,11 +224,18 @@ final class BarController {
     }
 
     private func select(_ item: StatusItem, screen: CGRect, menu: MenuBar) {
+        guard activationTask == nil else { return }
         dismiss()
         blockUntilExit = true
-        hoverTask = Task { [weak self] in
+        activationTask = Task { [weak self] in
             guard let self else { return }
-            defer { if !Task.isCancelled { self.hoverTask = nil } }
+            defer {
+                self.activationTask = nil
+                let p = self.pointer
+                if !self.screens.contains(where: { $0.contains(p) && p.y < $0.minY + 48 }) {
+                    self.blockUntilExit = false
+                }
+            }
             let result = await self.access.requestPress(item)
             guard !Task.isCancelled else { return }
             let notice: String
@@ -243,8 +254,10 @@ final class BarController {
             let layout = RowLayout(
                 menu: menu, screen: screen, pointer: self.pointer, count: 0, side: .left, notice: notice)
             self.panel.show(items: [], layout: layout, primaryHeight: self.primaryHeight) { _ in }
-            try? await Task.sleep(for: .seconds(2.5))
-            if !Task.isCancelled { self.panel.dismiss() }
+            self.hoverTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.5))
+                if !Task.isCancelled { self?.panel.dismiss() }
+            }
         }
     }
 

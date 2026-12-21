@@ -2,17 +2,17 @@
 
 游標停在 Mac 選單列右上角，下排就會列出這個螢幕的狀態列沒有顯示的按鈕。其他螢幕已經看得到的按鈕，在這裡仍然找得到。可以一次框選多個圖示，自訂下排的內容與順序。
 
-**[下載「安裝 Underbar」0.4.1](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.4.1/Underbar-0.4.1.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.4.1/Underbar-0.4.1.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
+**[下載「安裝 Underbar」0.4.2](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.4.2/Underbar-0.4.2.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.4.2/Underbar-0.4.2.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
 
 <img src="docs/underbar.png" alt="Underbar 設定視窗，可排列圖示、調整停留時間與兩排間距" width="444">
 
-Underbar 不占用 Dock 或選單列的位置，也不需要螢幕錄製權限。
+Underbar 平常在背景執行，不占選單列的位置，也不需要螢幕錄製權限。只有在你點選少數需要切換螢幕焦點的按鈕時，Underbar 才會暫時出現在 Dock。
 
 ## 安裝或更新
 
 需要配備 Apple 晶片、執行 macOS 27 或以上版本的 Mac。
 
-1. 解壓縮 `Underbar-0.4.1.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
+1. 解壓縮 `Underbar-0.4.2.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
 2. 若出現提示，按「開啟輔助使用設定…」，在「系統設定」→「隱私權與安全性」→「輔助使用」中允許 Underbar。無須開啟螢幕錄製。
 3. 將游標移到選單列右上角。若所有圖示都已顯示在上排，就不會出現下排。再開啟一次 Underbar，按「排列圖示…」可預先指定圖示收起後的位置。
 
@@ -29,7 +29,7 @@ Underbar 不占用 Dock 或選單列的位置，也不需要螢幕錄製權限�
 | 按住 Option（⌥）再點雙箭頭 | 顯示該螢幕上 macOS 原生的收合清單，可能包含已指定給下排的圖示。需要看原始圖像、動態數字或特殊選單時使用。 |
 | 點第二排的圖示 | 開啟原項目的選單或執行它的點按動作。若只有其他螢幕能提供原按鈕，可能會在那裡開啟選單。若 App 不支援輔助使用點按，請依畫面提示操作原圖示。 |
 | 游標停在第二排的圖示上 | 顯示 App 名稱。若該項目提供簡短說明，也會一併顯示。 |
-| 第二排放不下 | 用觸控式軌跡板或滑鼠滾輪捲動。 |
+| 下排太寬 | 圖示會依螢幕寬度自動換行，順序和間距不變。整個畫面仍放不下時，可以用觸控式軌跡板或滑鼠滾輪捲動。 |
 | 點第二排右側的齒輪，或再開啟一次 App | 排列圖示、調整停留時間和兩排的圖示間距、選擇是否登入時開啟，或結束程式。 |
 
 預設使用「上排以外全部」。Underbar 會合併 macOS 在各個已連接螢幕提供的按鈕，同一個按鈕只計一次，再扣除**目前螢幕的上排**。上下排合起來，就是系統目前提供的完整按鈕清單。
@@ -83,7 +83,7 @@ Underbar 只會調整這台 Mac 目前使用者的 `NSStatusItemSpacing`，保�
 ## 權限及限制
 
 - Underbar 只能列出至少一個已連接螢幕的選單列有提供的項目。完全關閉、已退出或系統未提供的項目不會被強制開啟。不同 App 的特殊選單仍可能需要從原圖示操作。
-- 一般按鈕會直接操作原控制項。若系統只提供 App 參照，點選後可能在來源螢幕短暫顯示「正在開啟原選單…」。只有確認按鈕身分後才會送出點按，不模擬游標點按。若期間切換至其他 App，Underbar 不會把焦點拉回。
+- 一般按鈕直接操作原控制項。只有點到 macOS 只提供 App 參照的按鈕時，Underbar 才會暫時切換為一般 App，在來源螢幕顯示「正在開啟原選單…」。確認按鈕身分後只點按一次，不移動游標。選單關閉後恢復背景模式，若仍由 Underbar 持有焦點，會交回先前的 App。若你已切換到別的 App，Underbar 不會強制切回去。為避免退出 Dock 時改變焦點，程式會在交接後檢查一次系統閒置時間。只有在半秒內沒有新輸入且目標 App 未取得焦點時才補交原焦點，不讀取按鍵內容。
 
 Underbar 使用 AppKit 的浮動面板與各 App 的圖像。它會透過輔助使用呼叫原來的按鈕。上排仍由 macOS 繪製，動態文字、數字或圖案不一定會在第二排重現。需要看原貌或使用特殊點按動作時，請按住 Option 點雙箭頭。
 
@@ -114,10 +114,11 @@ open .build/Underbar.app
 - `scripts/release.sh --sign-only` 執行測試、編譯與正式簽章，不會上傳。
 - 設定環境變數 `NOTARY_PROFILE` 後執行 `scripts/release.sh --notarize`。腳本先送 Underbar 公證並附上票證，再將它放入安裝程式，簽署安裝程式後送交第二次公證。最後從 ZIP 重新解壓縮，分別檢查兩者的簽章、票證與 Gatekeeper 結果。
 - 若已送出公證但等待中斷，使用同一個設定檔執行 `scripts/release.sh --resume`，接續已送出的申請並完成剩餘的封裝與公證。
-- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.4.1.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
+- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.4.2.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
 
 ## 驗證範圍
 
+- 在 macOS 27.4 以獨立測試 App 驗證 0.4.2 的一般按鈕與選單按鈕。確認只送出一次點按、選單開啟期間保留焦點，完成後回到原 App 並恢復背景模式。另用直向螢幕尺寸測試 39 個按鈕自動排成兩行，確認全部可見、可點按且順序不變。第三方 App 的自訂介面仍可能需要從原選單操作。
 - 在 macOS 27.4 用三個螢幕驗證 0.4.1。比對三份清單，確認各螢幕上排與下排的聯集相同、交集為空，面板的實際按鈕數與預覽相符。另以測試 App 驗證系統只提供 App 參照的情形。部分第三方 App 仍可能需要從原圖示操作。
 - 在 macOS 27.4 以三個實體螢幕驗證 0.4.0 的分組、下排數量與左側展開。另測試沒有剩餘項目、再次點按、Option 點按、切換模式及保留原有排列。各螢幕顯示的項目數會隨使用中的 App 改變。
 - 在 macOS 27.4 的獨立視窗以範例圖示測試 0.3.0。驗證單點、按兩下、跨區多選、正反向框選、Shift、⌘、⌘A、Esc、Delete、整組拖曳、排序、套用及取消。另以 70 個範例圖示測試垂直與水平自動捲動。

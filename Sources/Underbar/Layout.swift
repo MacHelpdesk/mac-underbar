@@ -70,6 +70,8 @@ struct RowLayout: Equatable, Sendable {
     let frame: CGRect
     let slot: CGFloat
     let contentWidth: CGFloat
+    let rows: Int
+    let columns: Int
 
     let side: PanelSide
     let badgeWidth: CGFloat
@@ -88,10 +90,25 @@ struct RowLayout: Equatable, Sendable {
             left ? min(screen.maxX - 8, max(menu.indicator.maxX + 6, screen.minX + controls + 56)) : screen.maxX - 8
         let available = max(1, right - screen.minX - 8 - controls)
         slot = 28 + CGFloat(IconSpacing.clamped(spacing))
-        contentWidth = CGFloat(max(0, count)) * slot
+        // 下排優先換行，整組靠近游標。只有整個螢幕都容納不下時才要水平捲動。
+        let fitAcross = max(1, Int(available / slot))
+        let fitDown = max(1, Int((screen.maxY - menu.frame.maxY - Self.gap - 8) / Self.height))
+        let n = max(0, count)
+        let minimumRows = n == 0 ? 1 : 1 + (n - 1) / fitAcross
+        rows = side == .bottom ? min(minimumRows, fitDown) : 1
+        columns = n == 0 ? 0 : 1 + (n - 1) / rows
+        contentWidth = CGFloat(columns) * slot
         let width = min(available, contentWidth) + controls
         let x = left ? right - width : max(screen.minX + 8, min(round(pointer.x - width / 2), right - width))
-        frame = CGRect(x: x, y: menu.frame.maxY + Self.gap, width: width, height: Self.height)
+        frame = CGRect(x: x, y: menu.frame.maxY + Self.gap, width: width, height: Self.height * CGFloat(rows))
+    }
+
+    /// AppKit 的原點在左下角，依照閱讀順序從最上列開始排。
+    func buttonFrame(at index: Int) -> CGRect {
+        guard index >= 0, columns > 0, index / columns < rows else { return .zero }
+        return CGRect(
+            x: CGFloat(index % columns) * slot, y: CGFloat(rows - 1 - index / columns) * Self.height,
+            width: slot, height: Self.height)
     }
 
     /// 游標通過兩排之間的空隙時，維持展開。
