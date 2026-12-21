@@ -84,7 +84,7 @@ final class RowPanel: NSPanel {
     }
 
     func populate(items: [StatusItem], layout: RowLayout, onPress: @escaping (StatusItem) -> Void) {
-        let height = RowLayout.height
+        let height = layout.frame.height
         side = layout.side
         let area = side == .left ? String(localized: "左側") : String(localized: "下排")
         let label = layout.notice ?? (items.isEmpty ? String(localized: "左側沒有其他圖示") : "\(area) \(items.count)")
@@ -102,7 +102,9 @@ final class RowPanel: NSPanel {
         scroller.hasHorizontalScroller = layout.contentWidth > scroller.frame.width
         let controlX = scroller.frame.maxX
         divider.frame = CGRect(x: controlX + 2, y: 12, width: 1, height: height - 24)
-        settings.frame = CGRect(x: controlX + 5, y: 0, width: RowLayout.controls - 5, height: height)
+        settings.frame = CGRect(
+            x: controlX + 5, y: (height - RowLayout.height) / 2, width: RowLayout.controls - 5,
+            height: RowLayout.height)
         for button in strip.subviews { button.removeFromSuperview() }
         strip.frame = CGRect(x: 0, y: 0, width: layout.contentWidth, height: height)
         let totals = Dictionary(grouping: items, by: \.pid).mapValues(\.count)
@@ -112,9 +114,7 @@ final class RowPanel: NSPanel {
             let ordinal = item.rowKey?.ordinal ?? ((totals[item.pid] ?? 0) > 1 ? ordinals[item.pid] : nil)
             let button = ItemButton(item: item, ordinal: ordinal, action: onPress)
             button.detail = detail
-            button.frame = CGRect(
-                x: CGFloat(index) * layout.slot, y: 0,
-                width: layout.slot, height: height)
+            button.frame = layout.buttonFrame(at: index)
             strip.addSubview(button)
         }
         scroller.contentView.scroll(to: .zero)
