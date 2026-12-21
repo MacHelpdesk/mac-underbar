@@ -5,8 +5,12 @@ import Testing
 
 @MainActor
 struct GroupEditingTests {
-    private func fixture() -> (ArrangementEditorModel, [CatalogIcon], [RowKey]) {
-        let editor = ArrangementEditorModel(original: RowArrangement())
+    private func fixture(mode: RowArrangement.Mode = .selection) -> (
+        ArrangementEditorModel, [CatalogIcon], [RowKey]
+    ) {
+        var preference = RowArrangement()
+        preference.mode = mode
+        let editor = ArrangementEditorModel(original: preference)
         let keys = (0..<9).map { RowKey(source: "app.example.\($0)") }
         let icons = keys.enumerated().map { i, key in
             CatalogIcon(key: key, name: "圖示 \(i)", symbol: "app", overflow: i < 6)
@@ -53,7 +57,7 @@ struct GroupEditingTests {
     }
 
     @Test func removeFromOverflowKeepsEveryUnselectedIcon() {
-        let (e, icons, keys) = fixture()
+        let (e, icons, keys) = fixture(mode: .overflow)
         e.select(icons[1], in: .bottom)
         e.select(icons[3], in: .bottom, flags: .shift)
         e.removeSelection()
@@ -81,7 +85,8 @@ struct GroupEditingTests {
     }
 
     @Test func saveAndReloadPersistsOnlyTheArrangement() throws {
-        let (e, icons, keys) = fixture()
+        let (e, icons, keys) = fixture(mode: .overflow)
+        e.pickMode(.selection)
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ArrangementStore(file: folder.appending(path: "arrangement.plist"))
@@ -97,5 +102,51 @@ struct GroupEditingTests {
         reload.populate(icons)
         #expect(reload.draft.keys == [keys[1], keys[4], keys[2], keys[3]])
         #expect(reload.selection.keys.isEmpty)
+    }
+
+    @Test func allLeftOnlyAppearsAtTheBottom() {
+        let (editor, icons, keys) = fixture(mode: .overflow)
+        #expect(editor.left.isEmpty)
+        #expect(editor.top.map(\.id) == Array(icons.suffix(3)).map(\.id))
+        #expect(editor.bottom.compactMap(\.key) == Array(keys.prefix(6)))
+        editor.select(icons[6], in: .top)
+        editor.selectAll()
+        editor.addSelection()
+        #expect(editor.left.isEmpty && editor.top.isEmpty)
+        #expect(editor.bottom.compactMap(\.key) == keys)
+        editor.emptyBottom()
+        #expect(editor.top.count == 3 && editor.left.count == 6 && editor.bottom.isEmpty)
+    }
+
+    @Test func noDuplicateAcrossRegionsAfterSwitchingModesOrMovingBack() {
+        let (editor, icons, keys) = fixture(mode: .overflow)
+        func check() {
+            let mapped = (editor.top + editor.left + editor.bottom).compactMap(\.key)
+            #expect(mapped.count == keys.count)
+            #expect(Set(mapped) == Set(keys))
+        }
+        check()
+        editor.pickMode(.selection)
+        check()
+        editor.select(icons[0], in: .left)
+        editor.select(icons[7], in: .top, flags: .command)
+        editor.addSelection()
+        check()
+        #expect(editor.bottom.compactMap(\.key) == [keys[0], keys[7]])
+        editor.returnToSystem(IconDrag(id: icons[7].id))
+        check()
+        #expect(editor.top.contains { $0.id == icons[7].id })
+        editor.pickMode(.overflow)
+        check()
+        editor.pickMode(.selection)
+        check()
+        #expect(editor.bottom.compactMap(\.key) == [keys[0]])
+    }
+    @Test func sourceDragIntoOverflowPreservesOthersAndRespectsDropIndex() {
+        let (e, icons, keys) = fixture(mode: .overflow)
+        e.finishDrag(
+            DragLocation(token: IconDrag(id: icons[6].id), point: CGPoint(x: 56, y: 230), fromBottom: false))
+        #expect(e.draft.keys == [keys[0], keys[6]] + keys[1...5])
+        #expect(e.top.count == 2 && e.left.isEmpty && e.bottom.count == 7)
     }
 }

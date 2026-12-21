@@ -17,13 +17,17 @@ struct RowArrangementTests {
         #expect(RowArrangement().resolve(list).map(\.id) == [list[0].id, list[2].id, list[3].id])
     }
 
-    @Test func picksEitherOriginAndSwitchesWithoutLosingOrder() {
+    @Test func retainsUpperPreferenceWithoutRepeatingTheVisibleItem() {
         let list = [item(cloud), item(sound, left: false), item(notes)]
         var value = RowArrangement()
         value.place(sound)
         value.place(cloud)
         #expect(value.usesSelection)
-        #expect(value.resolve(list).map(\.id) == [list[1].id, list[0].id])
+        #expect(value.resolve(list).map(\.id) == [list[0].id])
+        #expect(value.partition(list).top.map(\.id) == [list[1].id])
+        var collapsed = list
+        collapsed[1].isOverflow = true
+        #expect(value.resolve(collapsed).map(\.id) == [list[1].id, list[0].id])
         value.mode = .overflow
         #expect(value.resolve(list).map(\.id) == [list[0].id, list[2].id])
         value.mode = .selection
@@ -58,7 +62,7 @@ struct RowArrangementTests {
         value.place(cloud)
         let first = item(notes)
         let other = item(cloud)
-        let reopened = item(notes, left: false, pid: 901)
+        let reopened = item(notes, pid: 901)
         #expect(value.resolve([first, other]).map(\.id) == [first.id, other.id])
         #expect(value.resolve([other]).map(\.id) == [other.id])
         #expect(value.resolve([other, reopened]).map(\.id) == [reopened.id, other.id])
@@ -147,7 +151,7 @@ struct RowArrangementTests {
         let left = CatalogIcon(key: cloud, name: "雲端", symbol: "icloud", overflow: true)
         let upper = CatalogIcon(key: sound, name: "音量", symbol: "speaker", overflow: false)
         editor.populate([upper, left])
-        #expect(editor.left.map(\.key) == [cloud])
+        #expect(editor.nativeLeft.map(\.key) == [cloud])
         #expect(editor.top.map(\.key) == [sound])
         editor.drop(IconDrag(id: UUID()), before: nil)
         #expect(!editor.changed)
@@ -188,6 +192,7 @@ struct RowArrangementTests {
         let b = CatalogIcon(key: sound, name: "音量", symbol: "speaker", overflow: true)
         let c = CatalogIcon(key: notes, name: "筆記", symbol: "note.text", overflow: false)
         editor.populate([a, b, c])
+        editor.emptyBottom()
         editor.toggle(a)
         editor.toggle(b)
         editor.sourceBounds = CGRect(x: 0, y: 0, width: 100, height: 100)

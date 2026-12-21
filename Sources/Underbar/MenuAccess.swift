@@ -52,14 +52,16 @@ actor MenuAccess {
     private var targets: [UUID: Target] = [:]
 
     func read(
-        on screen: CGRect, pointer: CGPoint? = nil, arrangement: RowArrangement = RowArrangement()
+        on screen: CGRect, pointer: CGPoint? = nil, arrangement: RowArrangement = RowArrangement(),
+        side: PanelSide = .bottom
     ) -> BarSnapshot? {
         guard let host = host(on: screen, allowNoIndicator: arrangement.usesSelection) else { return nil }
         guard !host.menu.expanded, let pointer, host.menu.isOverStatusItems(pointer) else {
             return BarSnapshot(menu: host.menu, items: [])
         }
         let items = collect(host, includeVisible: arrangement.usesSelection)
-        return BarSnapshot(menu: host.menu, items: arrangement.resolve(items))
+        let groups = arrangement.partition(items)
+        return BarSnapshot(menu: host.menu, items: side == .bottom ? groups.bottom : groups.left)
     }
 
     /// 設定視窗使用獨立的 MenuAccess，不清除使用中面板的點按目標。
@@ -219,12 +221,15 @@ actor MenuAccess {
                 if fallback == nil { fallback = candidate }
                 break
             }
-            guard allowNoIndicator, fallback == nil, let extras,
-                let menu = MenuBar(frame: frame, statusArea: extras),
-                children.contains(where: {
-                    $0.string(kAXRoleAttribute) == kAXGroupRole && $0.frame?.intersects(extras) == true
-                })
-            else { continue }
+            guard allowNoIndicator, fallback == nil else { continue }
+            // 其他螢幕的 AXExtrasMenuBar 可能仍指向主螢幕。僅採用這個視窗內的狀態圖示範圍。
+            let status = children.reduce(CGRect.null) { partial, group in
+                guard group.string(kAXRoleAttribute) == kAXGroupRole, let area = group.frame,
+                    !area.isEmpty, frame.contains(area.center), !group.elements(kAXChildrenAttribute).isEmpty
+                else { return partial }
+                return partial.union(area.intersection(frame))
+            }
+            guard !status.isEmpty, let menu = MenuBar(frame: frame, statusArea: status) else { continue }
             if plain == nil || children.contains(where: { live.contains($0) }) {
                 plain = Host(menu: menu, indicator: nil, children: children, pid: pid)
             }

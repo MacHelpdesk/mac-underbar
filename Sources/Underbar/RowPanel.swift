@@ -7,6 +7,8 @@ final class RowPanel: NSPanel {
     private let scroller = HorizontalScrollView()
     private let strip = NSView()
     private let settings = NSButton()
+    private let countLabel = NSTextField(labelWithString: "")
+    private(set) var side: PanelSide = .bottom
     private let divider = NSBox()
     var openSettings: (() -> Void)?
     var detail: ((StatusItem) async -> String?)?
@@ -36,6 +38,12 @@ final class RowPanel: NSPanel {
         scroller.verticalScrollElasticity = .none
         scroller.documentView = strip
         let container = NSView()
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        countLabel.alignment = .center
+        countLabel.textColor = .secondaryLabelColor
+        countLabel.lineBreakMode = .byTruncatingTail
+        countLabel.maximumNumberOfLines = 1
+        container.addSubview(countLabel)
         container.addSubview(scroller)
         divider.boxType = .separator
         container.addSubview(divider)
@@ -77,8 +85,19 @@ final class RowPanel: NSPanel {
 
     func populate(items: [StatusItem], layout: RowLayout, onPress: @escaping (StatusItem) -> Void) {
         let height = RowLayout.height
+        side = layout.side
+        let area = side == .left ? String(localized: "左側") : String(localized: "下排")
+        let label = layout.notice ?? (items.isEmpty ? String(localized: "左側沒有其他圖示") : "\(area) \(items.count)")
+        countLabel.stringValue = label
+        countLabel.setAccessibilityLabel(label)
+        countLabel.toolTip = String(localized: "按住 Option 點雙箭頭，可查看 macOS 原始清單。")
+        let labelHeight = countLabel.fittingSize.height
+        countLabel.frame = CGRect(
+            x: RowLayout.inset, y: (height - labelHeight) / 2, width: layout.badgeWidth, height: labelHeight)
+        scroller.isHidden = items.isEmpty
         scroller.frame = CGRect(
-            x: RowLayout.inset, y: 0, width: layout.frame.width - 2 * RowLayout.inset - RowLayout.controls,
+            x: countLabel.frame.maxX, y: 0,
+            width: max(0, layout.frame.width - 2 * RowLayout.inset - layout.badgeWidth - RowLayout.controls),
             height: height)
         scroller.hasHorizontalScroller = layout.contentWidth > scroller.frame.width
         let controlX = scroller.frame.maxX
@@ -218,8 +237,10 @@ extension StatusItem {
     @MainActor
     func icon(size: CGFloat) -> NSImage {
         if let identifier = systemIdentifier,
-            let symbol = NSImage(systemSymbolName: Self.symbols[identifier] ?? "menubar.rectangle",
-                                 accessibilityDescription: label) {
+            let symbol = NSImage(
+                systemSymbolName: Self.symbols[identifier] ?? "menubar.rectangle",
+                accessibilityDescription: label)
+        {
             return symbol
         }
         if let icon = NSRunningApplication(processIdentifier: pid)?.icon?.copy() as? NSImage {

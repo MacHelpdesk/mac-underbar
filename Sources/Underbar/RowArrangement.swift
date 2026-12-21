@@ -27,17 +27,26 @@ struct RowArrangement: Equatable, Codable, Sendable {
 
     var usesSelection: Bool { mode == .selection }
 
-    /// 只從這次找到的按鈕建立捷徑。已離開的 App 不佔位置，重開後會回到原本的順序。
-    func resolve(_ items: [StatusItem]) -> [StatusItem] {
-        guard usesSelection else { return items.filter(\.isOverflow) }
+    /// 每個螢幕各算一次。可見的原圖示優先，已指定的捷徑等它收起來再顯示。
+    func partition(_ items: [StatusItem]) -> DisplayItems {
+        let top = items.filter { !$0.isOverflow }
+        let hidden = items.filter(\.isOverflow)
+        guard usesSelection else { return DisplayItems(top: top, left: [], bottom: hidden) }
         var matches = [RowKey: StatusItem]()
         var duplicates = Set<RowKey>()
         for item in items {
             guard let key = item.rowKey else { continue }
             if matches.updateValue(item, forKey: key) != nil { duplicates.insert(key) }
         }
-        return keys.compactMap { duplicates.contains($0) ? nil : matches[$0] }
+        let bottom = keys.compactMap { key -> StatusItem? in
+            guard !duplicates.contains(key), let item = matches[key], item.isOverflow else { return nil }
+            return item
+        }
+        let assigned = Set(bottom.map(\.id))
+        return DisplayItems(top: top, left: hidden.filter { !assigned.contains($0.id) }, bottom: bottom)
     }
+
+    func resolve(_ items: [StatusItem]) -> [StatusItem] { partition(items).bottom }
 
     mutating func place(_ key: RowKey, before destination: RowKey? = nil) {
         guard key.valid, destination != key else { return }
@@ -92,6 +101,12 @@ struct RowArrangement: Equatable, Codable, Sendable {
     var valid: Bool {
         keys.count <= 1024 && keys.allSatisfy(\.valid) && Set(keys).count == keys.count
     }
+}
+
+struct DisplayItems: Sendable {
+    let top: [StatusItem]
+    let left: [StatusItem]
+    let bottom: [StatusItem]
 }
 
 /// 和間距備份各自儲存。只寫入選取的識別碼與順序，不儲存圖像、視窗標題或選單內容。

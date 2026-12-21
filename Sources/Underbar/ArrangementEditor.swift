@@ -8,6 +8,7 @@ struct CatalogIcon: Identifiable {
     let image: NSImage
     let overflow: Bool
     var unavailable = false
+    var staysOnTop: Bool { !overflow && !unavailable }
 
     init(item: StatusItem) {
         id = item.id
@@ -63,6 +64,13 @@ final class ArrangementEditorModel {
     var message: String?
     var hint: String?
     private let reader = MenuAccess()
+    struct Display: Identifiable {
+        let id: CGDirectDisplayID
+        let name: String
+        let frame: CGRect
+    }
+    private(set) var displays = [Display]()
+    private(set) var displayID: CGDirectDisplayID?
     var selection = IconSelection()
     var marquee: CGRect?
     var scrollTarget: IconScrollTarget?
@@ -80,7 +88,6 @@ final class ArrangementEditorModel {
 
     func insertion(at point: CGPoint) -> Int? {
         guard bottomBounds.contains(point), !stripBounds.isNull else { return nil }
-        guard draft.usesSelection || drag?.fromBottom == true else { return 0 }
         let relative = point.x - stripBounds.minX
         return min(bottom.count, max(0, Int(floor((relative + Self.slot / 2) / Self.slot))))
     }
@@ -96,18 +103,34 @@ final class ArrangementEditorModel {
         draft = original
     }
 
-    var top: [CatalogIcon] { inventory.filter { !$0.overflow } }
-    var left: [CatalogIcon] { inventory.filter(\.overflow) }
+    /// 系統分組供還原使用。排列視窗只在一個區域顯示每個圖示。
+    var nativeLeft: [CatalogIcon] { inventory.filter(\.overflow) }
+    var nativeTop: [CatalogIcon] { inventory.filter { !$0.overflow } }
+    var top: [CatalogIcon] { remaining(nativeTop) }
+    var left: [CatalogIcon] { remaining(nativeLeft) }
     var bottom: [CatalogIcon] {
-        draft.usesSelection ? draft.keys.compactMap { catalog[$0] } : left
+        draft.usesSelection ? draft.keys.compactMap { catalog[$0] } : nativeLeft
     }
+    private func remaining(_ icons: [CatalogIcon]) -> [CatalogIcon] {
+        let assigned = Set(bottom.map(\.id))
+        return icons.filter { !assigned.contains($0.id) }
+    }
+    func emptyBottom() {
+        clearSelection()
+        var empty = RowArrangement()
+        empty.mode = .selection
+        draft = empty
+    }
+
     var gridHeight: CGFloat {
         guard loaded else { return 172 }
-        let rows = min(4, max(2, (max(top.count, left.count) + 6) / 7))
+        let rows = min(4, max(2, (max(nativeTop.count, nativeLeft.count) + 6) / 7))
         return CGFloat(rows * 41 + 8)
     }
     var changed: Bool { draft != original }
     var missingCount: Int { bottom.filter(\.unavailable).count }
+    var onTopCount: Int { bottom.filter(\.staysOnTop).count }
+    var liveCount: Int { bottom.count - missingCount - onTopCount }
 
     func populate(_ icons: [CatalogIcon]) {
         clearSelection()
@@ -124,7 +147,7 @@ final class ArrangementEditorModel {
         message = nil
     }
 
-    func refresh() async {
+    func refresh(on selected: CGDirectDisplayID? = nil) async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
@@ -132,15 +155,32 @@ final class ArrangementEditorModel {
             message = String(localized: "請先允許輔助使用，再重新讀取。")
             return
         }
-        let frame = primary.frame.flippingY(primaryHeight: primary.frame.maxY)
-        guard let snapshot = await reader.inventory(on: frame), !Task.isCancelled else {
-            message = String(localized: "還沒讀到選單列。請讓主螢幕的選單列顯示，再重新讀取。")
+        displays = NSScreen.screens.enumerated().compactMap { index, screen in
+            guard
+                let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+                    .uint32Value
+            else { return nil }
+            let frame = screen.frame.flippingY(primaryHeight: primary.frame.maxY)
+            let label = index == 0 ? String(localized: "主螢幕") : String(localized: "螢幕 \(index + 1)")
+            return Display(id: id, name: "\(label) · \(Int(frame.width)) × \(Int(frame.height))", frame: frame)
+        }
+        let current =
+            (NSApp.keyWindow?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+            .uint32Value
+        guard let display = displays.first(where: { $0.id == (selected ?? displayID ?? current) }) ?? displays.first
+        else {
+            message = String(localized: "找不到螢幕，請重新讀取。")
+            return
+        }
+        guard let snapshot = await reader.inventory(on: display.frame), !Task.isCancelled else {
+            message = String(localized: "請讓該螢幕的選單列顯示，再重新讀取。")
             return
         }
         guard !snapshot.menu.expanded else {
             message = String(localized: "請先收起左側圖示，再重新讀取。")
             return
         }
+        displayID = display.id
         let left = snapshot.items.filter(\.isOverflow)
         let top = snapshot.items.filter { !$0.isOverflow }.sorted { $0.nativeX < $1.nativeX }
         populate((left + top).map(CatalogIcon.init(item:)))
@@ -148,7 +188,8 @@ final class ArrangementEditorModel {
 
     func toggle(_ icon: CatalogIcon) {
         guard let key = icon.key else { return }
-        if draft.usesSelection, draft.keys.contains(key) {
+        customizeCurrentRow()
+        if draft.keys.contains(key) {
             draft.remove(key)
         } else {
             draft.place(key)
@@ -158,6 +199,7 @@ final class ArrangementEditorModel {
 
     func drop(_ token: IconDrag, before destination: RowKey?) {
         guard let key = catalog.values.first(where: { $0.id == token.id })?.key else { return }
+        customizeCurrentRow()
         draft.place(key, before: destination)
         hint = nil
     }
@@ -166,7 +208,7 @@ final class ArrangementEditorModel {
         guard !draft.usesSelection else { return }
         var value = RowArrangement()
         value.mode = .selection
-        for key in left.compactMap(\.key) { value.place(key) }
+        for key in nativeLeft.compactMap(\.key) { value.place(key) }
         draft = value
     }
 
@@ -254,6 +296,7 @@ struct ArrangementBoard: View {
                     }
                 }
             }
+            DisplaySummary(editor: editor)
             HStack(alignment: .top, spacing: 12) {
                 NativeIconGroup(editor: editor, overflow: true, icons: editor.left)
                 NativeIconGroup(editor: editor, overflow: false, icons: editor.top)
@@ -302,6 +345,46 @@ struct ArrangementBoard: View {
     }
 }
 
+private struct DisplaySummary: View {
+    let editor: ArrangementEditorModel
+    var body: some View {
+        HStack(spacing: 12) {
+            if editor.displays.count > 1 {
+                Menu {
+                    ForEach(editor.displays) { screen in
+                        Button {
+                            Task { await editor.refresh(on: screen.id) }
+                        } label: {
+                            if editor.displayID == screen.id {
+                                Label(screen.name, systemImage: "checkmark")
+                            } else {
+                                Text(verbatim: screen.name)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(
+                        editor.displays.first(where: { $0.id == editor.displayID })?.name
+                            ?? String(localized: "選擇螢幕"), systemImage: "display")
+                }
+                .fixedSize()
+                .disabled(editor.loading)
+                .help("預覽選定螢幕的分配結果。所有螢幕共用同一份下排設定。")
+            } else {
+                Label("此螢幕", systemImage: "display")
+            }
+            Spacer()
+            Text("上排 \(editor.nativeTop.count)")
+            Text("左側 \(editor.left.count)")
+            Text("下排 \(editor.liveCount)").fontWeight(.semibold).foregroundStyle(.tint)
+        }
+        .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+        .controlSize(.small)
+        .padding(.horizontal, 12).frame(height: 36)
+        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
+    }
+}
+
 private struct ArrangementHelp: View {
     @State private var open = false
 
@@ -317,10 +400,11 @@ private struct ArrangementHelp: View {
                     Text("從空白處拖曳可框選。按住 Shift 點選另一個圖示可連選，按住 ⌘ 點選可增減項目。")
                     Text("⌘A 全選目前這一區，Esc 取消選取。已選取下排圖示時，按 Delete 可整組移除。")
                     Divider()
+                    Text("每個螢幕各自分配").font(.headline)
+                    Text("上排看得到的圖示不會重複出現在下排。標有 ↑ 的圖示會等 macOS 收起後再放進下排。各螢幕共用一份設定。")
+                    Text("點雙箭頭只看剩下的左側圖示。按住 Option 再點，才會展開 macOS 原始清單。")
                     Text("調整原圖示").font(.headline)
                     Text("要改變上排的順序，請按住 ⌘ 在螢幕上方的選單列內左右拖移圖示，再點「重新讀取」。")
-                    Text("macOS 會依空間決定哪些圖示收在左側。下排只加入捷徑，不會移除原圖示。")
-                        .foregroundStyle(.secondary)
                 }
                 .frame(width: 288, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -394,9 +478,8 @@ private struct NativeIconGroup: View {
                     .foregroundStyle(.tint)
                     .frame(width: 20)
                 Text(overflow ? "左側" : "上排").font(.headline)
-                Text(icons.count, format: .number).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
-                Text(overflow ? "按雙箭頭展開" : "目前看得到")
+                Text("尚未指定 \(icons.count) 個")
                     .font(.callout).foregroundStyle(.secondary)
             }
             ScrollView {
@@ -425,7 +508,13 @@ private struct NativeIconGroup: View {
             }
             .overlay {
                 if icons.isEmpty && editor.loaded {
-                    Text(overflow ? "目前沒有收起的圖示" : "目前沒有可加入的圖示").foregroundStyle(.secondary)
+                    let total = overflow ? editor.nativeLeft.count : editor.nativeTop.count
+                    if total > 0 {
+                        Label("全部 \(total) 個圖示都已指定到下排", systemImage: "checkmark.circle")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(overflow ? "目前沒有收起的圖示" : "目前沒有可加入的圖示").foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -448,7 +537,6 @@ private struct SourceButton: View {
     @State private var hover = false
 
     var body: some View {
-        let chosen = editor.draft.usesSelection && icon.key.map(editor.draft.keys.contains) == true
         let area: IconArea = icon.overflow ? .left : .top
         Button {
             editor.select(icon, in: area, flags: NSApp.currentEvent?.modifierFlags ?? [])
@@ -458,37 +546,23 @@ private struct SourceButton: View {
                 .background(
                     Color.accentColor.opacity(hover ? 0.08 : 0), in: .rect(cornerRadius: 10)
                 )
-                .overlay(alignment: .bottomTrailing) {
-                    if chosen {
-                        Image(systemName: "checkmark.circle.fill")
-                            .symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor)
-                            .font(.system(size: 12, weight: .bold))
-                            .accessibilityHidden(true)
-                    }
-                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(icon.key == nil)
         .accessibilityLabel(Text(verbatim: icon.name))
-        .accessibilityValue(chosen ? Text("已加入下排") : Text("尚未加入"))
+        .accessibilityValue(Text("尚未加入下排"))
         .help(icon.name)
         .onHover { inside in
             hover = inside
             editor.hint = inside ? icon.name : nil
         }
         .modifier(SelectionStyle(editor: editor, icon: icon, area: area))
-        .accessibilityAction(named: Text(chosen ? "從下排移除" : "加入下排")) { editor.activate(icon, in: area) }
+        .accessibilityAction(named: Text("加入下排")) { editor.activate(icon, in: area) }
         .contextMenu {
             Button("加入下排", systemImage: "plus") {
                 if !editor.selection.contains(icon.key, in: area) { editor.select(icon, in: area) }
                 editor.addSelection()
-            }
-            if chosen {
-                Button("從下排移除", systemImage: "minus") {
-                    if !editor.selection.contains(icon.key, in: area) { editor.select(icon, in: area) }
-                    editor.removeSelection()
-                }
             }
         }
     }
@@ -525,12 +599,19 @@ private struct BottomGroup: View {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.down.to.line.compact").foregroundStyle(.tint)
                 Text("下排").font(.headline)
-                Text(editor.bottom.count - editor.missingCount, format: .number)
+                Text("已指定 \(editor.bottom.count) 個")
                     .foregroundStyle(.secondary).monospacedDigit()
+                if editor.onTopCount > 0 {
+                    Text("↑ \(editor.onTopCount) 個仍在上排").font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
+                Button("全部移回", systemImage: "arrow.up") { editor.emptyBottom() }
+                    .controlSize(.small)
+                    .disabled(editor.bottom.isEmpty)
+                    .help("將下排圖示移回原區域，按「套用」後才儲存")
                 Picker("下排內容", selection: Binding(get: { editor.draft.mode }, set: editor.pickMode)) {
-                    Text("左側全部").tag(RowArrangement.Mode.overflow)
-                    Text("只顯示自選圖示").tag(RowArrangement.Mode.selection)
+                    Text("全部收起的圖示").tag(RowArrangement.Mode.overflow)
+                    Text("自選圖示").tag(RowArrangement.Mode.selection)
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
             }
@@ -594,6 +675,13 @@ private struct BottomButton: View {
         } label: {
             CatalogImage(icon: icon)
                 .frame(width: 44, height: 44)
+                .overlay(alignment: .bottomTrailing) {
+                    if icon.staysOnTop {
+                        Image(systemName: "arrow.up.circle.fill").font(.caption)
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, Color.secondary)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .background(.background.opacity(hover ? 0.85 : 0), in: .rect(cornerRadius: 11))
                 .contentShape(Rectangle())
         }
@@ -602,7 +690,8 @@ private struct BottomButton: View {
         .modifier(SelectionStyle(editor: editor, icon: icon, area: .bottom))
         .accessibilityLabel(Text(verbatim: icon.name))
         .accessibilityAction(named: Text("從下排移除")) { editor.removeGroup(containing: icon) }
-        .help(icon.name)
+        .accessibilityValue(icon.staysOnTop ? Text("目前仍在上排") : Text("已指定到下排"))
+        .help(icon.staysOnTop ? "\(icon.name) · 目前在上排，收起後才會出現在下排" : icon.name)
         .onHover { inside in
             hover = inside
             editor.hint = inside ? icon.name : nil
@@ -638,9 +727,13 @@ private struct ArrangementNote: View {
             } else if let hint = editor.hint {
                 Text(verbatim: hint).fontWeight(.medium)
             } else if editor.missingCount > 0 {
-                Text("有 \(editor.missingCount) 個圖示目前無法使用。App 重開後會再比對。")
+                Text("這個螢幕目前找不到 \(editor.missingCount) 個指定項目。位置會保留。")
             } else {
-                Text("拖曳已選的圖示可整組移動。按兩下可加入或移除單一捷徑。原圖示仍由 macOS 管理。")
+                if editor.onTopCount > 0 {
+                    Text("↑ 表示此螢幕的上排仍看得到。macOS 收起後，圖示就會出現在下排。")
+                } else {
+                    Text("一般點雙箭頭只看左側剩下的圖示。按住 Option 再點可查看系統完整清單。")
+                }
             }
         }
         .controlSize(.small)
@@ -660,12 +753,11 @@ private struct SelectionActions: View {
             if let hint = editor.hint { Text(verbatim: hint).truncationMode(.middle) }
             Spacer(minLength: 6)
             Button("取消選取", action: editor.clearSelection)
-            if lower || (editor.draft.usesSelection && !keys.isDisjoint(with: editor.draft.keys)) {
+            if lower {
                 Button("從下排移除", systemImage: "minus", action: editor.removeSelection)
             }
             if !lower {
                 Button("加入下排", systemImage: "plus", action: editor.addSelection)
-                    .disabled(editor.draft.usesSelection && keys.isSubset(of: editor.draft.keys))
             }
         }
     }

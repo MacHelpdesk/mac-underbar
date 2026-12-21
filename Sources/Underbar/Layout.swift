@@ -59,6 +59,8 @@ struct MenuBar: Equatable, Sendable {
     }
 }
 
+enum PanelSide: Sendable { case bottom, left }
+
 struct RowLayout: Equatable, Sendable {
     static let inset: CGFloat = 6
     static let height: CGFloat = 44
@@ -69,14 +71,26 @@ struct RowLayout: Equatable, Sendable {
     let slot: CGFloat
     let contentWidth: CGFloat
 
-    init(menu: MenuBar, screen: CGRect, pointer: CGPoint, count: Int, spacing: Int = 8) {
-        let available = max(1, screen.width - 16 - 2 * Self.inset - Self.controls)
-        let n = CGFloat(max(1, count))
-        // 保留選定的間距，放不下時讓使用者捲動。
+    let side: PanelSide
+    let badgeWidth: CGFloat
+    let notice: String?
+
+    init(
+        menu: MenuBar, screen: CGRect, pointer: CGPoint, count: Int, spacing: Int = 8, side: PanelSide = .bottom,
+        notice: String? = nil
+    ) {
+        self.side = side
+        let left = side == .left && !menu.indicator.isNull
+        self.notice = notice
+        badgeWidth = notice != nil ? 245 : (count == 0 ? 150 : 66)
+        let controls = 2 * Self.inset + Self.controls + badgeWidth
+        let right =
+            left ? min(screen.maxX - 8, max(menu.indicator.maxX + 6, screen.minX + controls + 56)) : screen.maxX - 8
+        let available = max(1, right - screen.minX - 8 - controls)
         slot = 28 + CGFloat(IconSpacing.clamped(spacing))
-        contentWidth = n * slot
-        let width = min(available, contentWidth) + 2 * Self.inset + Self.controls
-        let x = max(screen.minX + 8, min(round(pointer.x - width / 2), screen.maxX - 8 - width))
+        contentWidth = CGFloat(max(0, count)) * slot
+        let width = min(available, contentWidth) + controls
+        let x = left ? right - width : max(screen.minX + 8, min(round(pointer.x - width / 2), right - width))
         frame = CGRect(x: x, y: menu.frame.maxY + Self.gap, width: width, height: Self.height)
     }
 

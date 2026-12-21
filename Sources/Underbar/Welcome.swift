@@ -7,6 +7,7 @@ final class WelcomeModel {
     let arrangementStore: ArrangementStore
     var arrangement: RowArrangement
     var authorized = false
+    var filtersIndicator = true
     var loginStatus = SMAppService.mainApp.status
     var loginError = false
 
@@ -67,13 +68,17 @@ struct Welcome: View {
                 }
             Explanation(delayTenths: model.spacing.delaySelection)
             if model.authorized {
+                if !model.filtersIndicator {
+                    Label("目前由 macOS 展開完整清單。請確認輔助使用權限後重新開啟 Underbar。", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Button("排列圖示…", systemImage: "rectangle.2.swap") { arranging = true }
                     Spacer()
                     if model.arrangement.usesSelection {
-                        Text("下排已選 \(model.arrangement.keys.count) 個圖示").foregroundStyle(.secondary)
+                        Text("下排已指定 \(model.arrangement.keys.count) 個圖示").foregroundStyle(.secondary)
                     } else {
-                        Text("下排顯示左側全部圖示").foregroundStyle(.secondary)
+                        Text("下排顯示全部收起的圖示").foregroundStyle(.secondary)
                     }
                 }
                 .sheet(isPresented: $arranging) {
@@ -131,7 +136,7 @@ private struct Explanation: View {
             Text(verbatim: Product.name)
                 .font(.largeTitle.bold())
             let seconds = Double(delayTenths) / 10
-            Text("游標在右上角停留 \(seconds, format: .number) 秒，第二排就會展開。\n點選雙箭頭可往左展開。用完會自動收起。")
+            Text("游標在右上角停留 \(seconds, format: .number) 秒，第二排就會展開。\n點雙箭頭看剩餘圖示，按住 Option 點按可看全部。")
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -282,7 +287,7 @@ private struct GesturePreview: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
-                if toLeft { ExtraIcons(spacing: menuSpacing) }
+                if toLeft { ExtraIcons(spacing: menuSpacing, side: .left) }
                 HStack(spacing: 12) {
                     Button {
                         toLeft.toggle()
@@ -314,7 +319,7 @@ private struct GesturePreview: View {
                 .frame(height: 38)
                 .background(.background, in: Capsule()).shadow(color: .black.opacity(0.12), radius: 3, y: 1)
             }
-            if !toLeft { ExtraIcons(spacing: rowSpacing) }
+            if !toLeft { ExtraIcons(spacing: rowSpacing, side: .bottom) }
         }
         .font(.body.weight(.semibold))
         .frame(maxWidth: .infinity, minHeight: 82, alignment: .top)
@@ -325,13 +330,20 @@ private struct GesturePreview: View {
 
 private struct ExtraIcons: View {
     let spacing: Int
+    let side: PanelSide
 
     var body: some View {
         HStack(spacing: 3 + CGFloat(IconSpacing.clamped(spacing))) {
-            Image(systemName: "cloud")
-            Image(systemName: "headphones")
-            Image(systemName: "moon")
-            Image(systemName: "clock.arrow.circlepath")
+            if side == .left {
+                Image(systemName: "calendar")
+                Image(systemName: "note.text")
+                Image(systemName: "printer")
+            } else {
+                Image(systemName: "cloud")
+                Image(systemName: "headphones")
+                Image(systemName: "moon")
+                Image(systemName: "clock.arrow.circlepath")
+            }
         }
         .foregroundStyle(.blue)
         .padding(.horizontal, 14)
