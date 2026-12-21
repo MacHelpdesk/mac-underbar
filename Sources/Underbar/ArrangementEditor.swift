@@ -369,13 +369,15 @@ private struct DisplaySummary: View {
                 }
                 .fixedSize()
                 .disabled(editor.loading)
-                .help("預覽選定螢幕的分配結果。所有螢幕共用同一份下排設定。")
+                .help("只切換預覽。下排只排除所選螢幕的上排圖示，其他螢幕不受影響。")
             } else {
                 Label("此螢幕", systemImage: "display")
             }
             Spacer()
+            Text("共 \(editor.inventory.count) 個")
+            Divider().frame(height: 13)
             Text("上排 \(editor.nativeTop.count)")
-            Text("左側 \(editor.left.count)")
+            if editor.draft.usesSelection { Text("左側 \(editor.left.count)") }
             Text("下排 \(editor.liveCount)").fontWeight(.semibold).foregroundStyle(.tint)
         }
         .font(.callout).monospacedDigit().foregroundStyle(.secondary)
@@ -400,8 +402,8 @@ private struct ArrangementHelp: View {
                     Text("從空白處拖曳可框選。按住 Shift 點選另一個圖示可連選，按住 ⌘ 點選可增減項目。")
                     Text("⌘A 全選目前這一區，Esc 取消選取。已選取下排圖示時，按 Delete 可整組移除。")
                     Divider()
-                    Text("每個螢幕各自分配").font(.headline)
-                    Text("上排看得到的圖示不會重複出現在下排。標有 ↑ 的圖示會等 macOS 收起後再放進下排。各螢幕共用一份設定。")
+                    Text("上排和下排互補").font(.headline)
+                    Text("「上排以外全部」會在下排補齊目前狀態列沒顯示的按鈕。即使其他螢幕看得到，這裡也會保留。自選清單的 ↑ 表示這個按鈕目前在上排。")
                     Text("點雙箭頭只看剩下的左側圖示。按住 Option 再點，才會展開 macOS 原始清單。")
                     Text("調整原圖示").font(.headline)
                     Text("要改變上排的順序，請按住 ⌘ 在螢幕上方的選單列內左右拖移圖示，再點「重新讀取」。")
@@ -599,8 +601,13 @@ private struct BottomGroup: View {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.down.to.line.compact").foregroundStyle(.tint)
                 Text("下排").font(.headline)
-                Text("已指定 \(editor.bottom.count) 個")
-                    .foregroundStyle(.secondary).monospacedDigit()
+                if editor.draft.usesSelection {
+                    Text("已指定 \(editor.bottom.count) 個")
+                        .foregroundStyle(.secondary).monospacedDigit()
+                } else {
+                    Text("補齊上排沒顯示的按鈕")
+                        .foregroundStyle(.secondary)
+                }
                 if editor.onTopCount > 0 {
                     Text("↑ \(editor.onTopCount) 個仍在上排").font(.callout).foregroundStyle(.secondary)
                 }
@@ -610,7 +617,7 @@ private struct BottomGroup: View {
                     .disabled(editor.bottom.isEmpty)
                     .help("將下排圖示移回原區域，按「套用」後才儲存")
                 Picker("下排內容", selection: Binding(get: { editor.draft.mode }, set: editor.pickMode)) {
-                    Text("全部收起的圖示").tag(RowArrangement.Mode.overflow)
+                    Text("上排以外全部").tag(RowArrangement.Mode.overflow)
                     Text("自選圖示").tag(RowArrangement.Mode.selection)
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
@@ -727,7 +734,7 @@ private struct ArrangementNote: View {
             } else if let hint = editor.hint {
                 Text(verbatim: hint).fontWeight(.medium)
             } else if editor.missingCount > 0 {
-                Text("這個螢幕目前找不到 \(editor.missingCount) 個指定項目。位置會保留。")
+                Text("目前找不到 \(editor.missingCount) 個指定項目。位置會保留。")
             } else {
                 if editor.onTopCount > 0 {
                     Text("↑ 表示此螢幕的上排仍看得到。macOS 收起後，圖示就會出現在下排。")

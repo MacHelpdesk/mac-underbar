@@ -225,11 +225,23 @@ final class BarController {
         hoverTask = Task { [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { self.hoverTask = nil } }
-            guard !(await self.access.press(item)), !Task.isCancelled else { return }
-            // 不自動展開包含下排項目的完整清單。特殊選單保留原生操作入口。
+            let result = await self.access.requestPress(item)
+            guard !Task.isCancelled else { return }
+            let notice: String
+            switch result {
+            case .delivered: return
+            case .needsDisplay(let source):
+                if await MenuActivationWindow.open(item, on: source, using: self.access) { return }
+                guard !Task.isCancelled else { return }
+                let index = self.screens.firstIndex(of: source) ?? 0
+                let label = index == 0 ? String(localized: "主螢幕") : String(localized: "螢幕 \(index + 1)")
+                notice = String(localized: "請在\(label)用 Option 點雙箭頭查看原圖示")
+            case .unavailable:
+                notice = String(localized: "請按住 Option 點雙箭頭，使用原選單")
+            }
+            // 特殊選單保留原生操作入口，不猜測其他 App 的按鈕位置。
             let layout = RowLayout(
-                menu: menu, screen: screen, pointer: self.pointer, count: 0, side: .left,
-                notice: String(localized: "請按住 Option 點雙箭頭，使用原選單"))
+                menu: menu, screen: screen, pointer: self.pointer, count: 0, side: .left, notice: notice)
             self.panel.show(items: [], layout: layout, primaryHeight: self.primaryHeight) { _ in }
             try? await Task.sleep(for: .seconds(2.5))
             if !Task.isCancelled { self.panel.dismiss() }

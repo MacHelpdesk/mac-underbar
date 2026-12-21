@@ -38,6 +38,7 @@ struct BarSnapshot: Sendable {
 /// 展開時只向系統查詢，等游標停在個別項目或點選時才詢問該 App。選單可能要等到關閉才回應，避免在主執行緒等待。
 actor MenuAccess {
     private struct Target {
+        let screen: CGRect
         let group: AXUIElement
         let button: AXUIElement
     }
@@ -49,17 +50,17 @@ actor MenuAccess {
         let pid: pid_t
     }
 
-    private var targets: [UUID: Target] = [:]
+    private var targets: [UUID: [Target]] = [:]
 
     func read(
         on screen: CGRect, pointer: CGPoint? = nil, arrangement: RowArrangement = RowArrangement(),
         side: PanelSide = .bottom
     ) -> BarSnapshot? {
-        guard let host = host(on: screen, allowNoIndicator: arrangement.usesSelection) else { return nil }
+        guard let host = host(on: screen, allowNoIndicator: true) else { return nil }
         guard !host.menu.expanded, let pointer, host.menu.isOverStatusItems(pointer) else {
             return BarSnapshot(menu: host.menu, items: [])
         }
-        let items = collect(host, includeVisible: arrangement.usesSelection)
+        let items = collectInventory(local: host, on: screen)
         let groups = arrangement.partition(items)
         return BarSnapshot(menu: host.menu, items: side == .bottom ? groups.bottom : groups.left)
     }
@@ -67,13 +68,55 @@ actor MenuAccess {
     /// 設定視窗使用獨立的 MenuAccess，不清除使用中面板的點按目標。
     func inventory(on screen: CGRect) -> BarSnapshot? {
         guard let host = host(on: screen, allowNoIndicator: true) else { return nil }
-        let items = host.menu.expanded ? [] : collect(host, includeVisible: true)
+        let items = host.menu.expanded ? [] : collectInventory(local: host, on: screen)
         return BarSnapshot(menu: host.menu, items: items)
     }
 
-    private func collect(_ host: Host, includeVisible: Bool) -> [StatusItem] {
-        targets.removeAll(keepingCapacity: true)
+    /// 同一次展開只讀取已連接螢幕的選單列，不沿用離線螢幕或已退出 App 的舊項目。
+    private func collectInventory(local: Host, on screen: CGRect) -> [StatusItem] {
+        var displays = Self.activeFrames()
+        if !displays.contains(screen) { displays.insert(screen, at: 0) }
+        var menus: [[StatusItem]] = []
+        var current = 0
+        var raw = [UUID: Target]()
         var sources = [pid_t: String]()
+        for display in displays {
+            let bar: Host
+            if display == screen {
+                current = menus.count
+                bar = local
+            } else {
+                guard let other = host(on: display, allowNoIndicator: true), other.pid == local.pid else {
+                    continue
+                }
+                bar = other
+            }
+            menus.append(collect(bar, on: display, into: &raw, sources: &sources))
+        }
+        let merged = MenuInventory.merge(menus, current: current, sources: sources)
+        targets.removeAll(keepingCapacity: true)
+        for entry in merged {
+            targets[entry.item.id] = entry.candidates.compactMap { raw[$0] }
+        }
+        return merged.map(\.item)
+    }
+
+    private static func activeFrames() -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = Array(repeating: CGDirectDisplayID(0), count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        var frames: [CGRect] = []
+        for id in ids.prefix(Int(count)) {
+            let frame = CGDisplayBounds(id)
+            if !frame.isEmpty && !frames.contains(frame) { frames.append(frame) }
+        }
+        return frames
+    }
+
+    private func collect(
+        _ host: Host, on screen: CGRect, into raw: inout [UUID: Target], sources: inout [pid_t: String]
+    ) -> [StatusItem] {
         var items: [StatusItem] = []
         for group in host.children {
             let fields = group.fields([
@@ -82,7 +125,7 @@ actor MenuAccess {
             guard fields.count == 4, fields[0] as? String == kAXGroupRole,
                 let rect = Self.rect(position: fields[1], size: fields[2]),
                 !rect.isEmpty, host.menu.frame.contains(rect.center),
-                host.menu.isOverflowItem(rect) || (includeVisible && host.menu.isOverStatusItems(rect.center)),
+                host.menu.isOverflowItem(rect) || host.menu.isOverStatusItems(rect.center) || host.menu.expanded,
                 let child = (fields[3] as? [AXUIElement])?.first
             else { continue }
 
@@ -105,18 +148,19 @@ actor MenuAccess {
                 systemIdentifier: isSystem ? button.string(kAXIdentifierAttribute) : nil,
                 label: isSystem ? button.string(kAXDescriptionAttribute) : nil,
                 isOverflow: host.menu.isOverflowItem(rect), nativeX: rect.minX)
-            if includeVisible, !isSystem, sources[pid] == nil {
-                sources[pid] = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            if !isSystem, sources[pid] == nil {
+                guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { continue }
+                sources[pid] = app.bundleIdentifier
             }
-            targets[item.id] = Target(group: group, button: button)
+            raw[item.id] = Target(screen: screen, group: group, button: button)
             items.append(item)
         }
-        return includeVisible ? StatusItem.numbered(items, sources: sources) : items
+        return items
     }
 
     /// 同一個 App 可能有多個圖示，只讀取游標所指項目的簡短說明。
     func detail(for item: StatusItem) -> String? {
-        guard let target = targets[item.id], target.button.pid == item.pid else { return nil }
+        guard let target = activeTarget(for: item) else { return nil }
         AXUIElementSetMessagingTimeout(target.button, 0.08)
         let values = target.button.fields([
             kAXRoleAttribute, kAXHelpAttribute,
@@ -131,20 +175,78 @@ actor MenuAccess {
         return nil
     }
 
-    func press(_ item: StatusItem) -> Bool {
-        guard let target = targets[item.id], target.button.pid == item.pid,
-            let child = target.group.elements(kAXChildrenAttribute).first,
-            child == target.button
-                || (child.pid == target.group.pid && child.elements(kAXChildrenAttribute).contains(target.button))
-        else { return false }
-        AXUIElementSetMessagingTimeout(target.button, 0.25)
-        // 有些 App 在這裡回傳 AXApplication。只操作原本的控制項。
-        guard let role = target.button.string(kAXRoleAttribute),
-            [kAXButtonRole, kAXMenuBarItemRole, kAXUnknownRole, kAXGroupRole].contains(role)
-        else { return false }
-        let result = AXUIElementPerformAction(target.button, kAXPressAction as CFString)
+    /// 副螢幕的子項目有時只代表 App。遇到這種狀況，改找同一個按鈕可用的表示法。
+    private func activeTarget(for item: StatusItem) -> Target? {
+        guard let choices = targets[item.id] else { return nil }
+        for target in choices {
+            guard target.button.pid == item.pid,
+                let child = target.group.elements(kAXChildrenAttribute).first,
+                child == target.button
+                    || (child.pid == target.group.pid
+                        && child.elements(kAXChildrenAttribute).contains(target.button))
+            else { continue }
+            AXUIElementSetMessagingTimeout(target.button, 0.08)
+            if let role = target.button.string(kAXRoleAttribute),
+                [kAXButtonRole, kAXMenuBarItemRole, kAXUnknownRole, kAXGroupRole].contains(role)
+            {
+                return target
+            }
+        }
+        return nil
+    }
+
+    enum PressResult: Equatable, Sendable {
+        case delivered
+        case needsDisplay(CGRect)
+        case unavailable
+    }
+
+    /// 只有尚未送出點按、而且選單列只提供 App 參照時，才需要讓來源螢幕取得焦點。
+    func requestPress(_ item: StatusItem) -> PressResult {
+        if let direct = activeTarget(for: item) { return deliver(direct.button) }
+        guard let representations = targets[item.id] else { return .unavailable }
+        for target in representations {
+            guard let child = target.group.elements(kAXChildrenAttribute).first,
+                child.pid == item.pid, child == target.button,
+                child.string(kAXRoleAttribute) == kAXApplicationRole
+            else { continue }
+            return .needsDisplay(target.screen)
+        }
+        return .unavailable
+    }
+
+    /// 切換焦點時 AppKit 會換掉輔助使用物件。先核對原程序和項目，絕不點選 AXApplication 本身。
+    func requestAfterFocus(_ item: StatusItem, on screen: CGRect) -> PressResult {
+        guard !Task.isCancelled, let original = targets[item.id]?.first(where: { $0.screen == screen }),
+            let host = host(on: screen, allowNoIndicator: true), !host.menu.expanded,
+            let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated
+        else { return .unavailable }
+        var button: AXUIElement?
+        if host.children.contains(original.group) {
+            button = original.group.elements(kAXChildrenAttribute).first
+        } else if let key = item.rowKey, key.total == 1, key.source == app.bundleIdentifier.map({ "app." + $0 }) {
+            let possible = host.children.compactMap { group -> AXUIElement? in
+                guard group.string(kAXRoleAttribute) == kAXGroupRole,
+                    let first = group.elements(kAXChildrenAttribute).first, first.pid == item.pid
+                else { return nil }
+                return first
+            }
+            if possible.count == 1 { button = possible.first }
+        }
+        guard let button, button.pid == item.pid else { return .unavailable }
+        AXUIElementSetMessagingTimeout(button, 0.08)
+        let role = button.string(kAXRoleAttribute)
+        if role == kAXApplicationRole { return .needsDisplay(screen) }
+        guard role == kAXButtonRole || role == kAXMenuBarItemRole else { return .unavailable }
+        return deliver(button)
+    }
+
+    private func deliver(_ button: AXUIElement) -> PressResult {
+        guard !Task.isCancelled else { return .unavailable }
+        AXUIElementSetMessagingTimeout(button, 0.25)
+        let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
         // 同步的 NSMenu 可能已顯示，卻尚未回應。逾時時重試會關閉選單或重複執行動作。
-        return result == .success || result == .cannotComplete
+        return result == .success || result == .cannotComplete ? .delivered : .unavailable
     }
 
     func reveal(on screen: CGRect) async -> MenuBar? {

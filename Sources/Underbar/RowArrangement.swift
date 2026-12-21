@@ -27,7 +27,7 @@ struct RowArrangement: Equatable, Codable, Sendable {
 
     var usesSelection: Bool { mode == .selection }
 
-    /// 每個螢幕各算一次。可見的原圖示優先，已指定的捷徑等它收起來再顯示。
+    /// 輸入已合併的清單，只扣除當前狀態列顯示的按鈕。其他螢幕的顯示狀態不影響下排。
     func partition(_ items: [StatusItem]) -> DisplayItems {
         let top = items.filter { !$0.isOverflow }
         let hidden = items.filter(\.isOverflow)
