@@ -21,6 +21,8 @@ final class BarController {
         }
     }
     private let panel = RowPanel()
+    private let indicator = IndicatorClick()
+    var filtersIndicator: Bool { indicator.available }
     private var monitors: [Any] = []
     private var screens: [CGRect] = []
     private var primaryHeight: CGFloat = 0
@@ -32,6 +34,8 @@ final class BarController {
     private var blockUntilExit = false
 
     func start() {
+        indicator.onClick = { [weak self] point in self?.toggleLeft(at: point) }
+        indicator.connect()
         guard monitors.isEmpty else { return }
         reset()
         panel.detail = { [access] item in await access.detail(for: item) }
@@ -56,12 +60,16 @@ final class BarController {
     }
 
     func stop() {
+        indicator.stop()
+        indicator.onClick = nil
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         reset()
     }
 
     func reset() {
+        indicator.remember(nil)
+        if !monitors.isEmpty { indicator.connect() }
         dismiss()
         clickTask?.cancel()
         clickTask = nil
@@ -82,6 +90,11 @@ final class BarController {
         let point = pointer
         let screen = screens.first { $0.contains(point) && point.y < $0.minY + 48 }
         if event.type != .mouseMoved {
+            if event.type == .leftMouseDown, screen != nil, native == nil,
+                indicator.handlesPlainClick(at: point, flags: event.modifierFlags)
+            {
+                return
+            }
             dismiss()
             blockUntilExit = screen != nil
             if native != nil {
@@ -119,8 +132,10 @@ final class BarController {
                 // 略過快速滑過的游標。先查範圍，滿足停留時間後才讀取各個圖示。
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
+                if !self.indicator.available { self.indicator.connect() }
                 let menu = await self.access.read(on: screen, arrangement: self.arrangement)?.menu
                 guard !Task.isCancelled else { return }
+                self.indicator.remember(menu)
                 guard let menu, !menu.expanded else {
                     self.hover = nil
                     return
@@ -143,17 +158,49 @@ final class BarController {
             snapshot.menu.isOverStatusItems(pointer), !Self.hasMenu(attachedTo: snapshot.menu)
         else { return }
 
-        let layout = RowLayout(
-            menu: snapshot.menu, screen: screen, pointer: pointer, count: snapshot.items.count, spacing: spacing)
-        panel.show(items: snapshot.items, layout: layout, primaryHeight: primaryHeight) { [weak self] item in
-            self?.select(item, screen: screen)
+        await present(snapshot, on: screen, point: pointer, side: .bottom)
+    }
+
+    /// 只有確認為未展開的系統雙箭頭，才改顯示此螢幕尚未放入下排的項目。
+    private func toggleLeft(at point: CGPoint) {
+        guard !monitors.isEmpty, let screen = screens.first(where: { $0.contains(point) }) else { return }
+        let closing = panel.isVisible && panel.side == .left
+        dismiss()
+        clickTask?.cancel()
+        clickTask = nil
+        nativeTask?.cancel()
+        nativeTask = nil
+        native = nil
+        blockUntilExit = true
+        guard !closing else { return }
+        hoverTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.hoverTask = nil } }
+            guard
+                let snapshot = await self.access.read(
+                    on: screen, pointer: point, arrangement: self.arrangement, side: .left),
+                !Task.isCancelled, !snapshot.menu.expanded, snapshot.menu.isOverIndicator(point)
+            else { return }
+            await self.present(snapshot, on: screen, point: point, side: .left)
         }
+    }
+
+    private func present(_ snapshot: BarSnapshot, on screen: CGRect, point: CGPoint, side: PanelSide) async {
+        indicator.remember(snapshot.menu)
+        let layout = RowLayout(
+            menu: snapshot.menu, screen: screen, pointer: point, count: snapshot.items.count, spacing: spacing,
+            side: side)
+        panel.show(items: snapshot.items, layout: layout, primaryHeight: primaryHeight) { [weak self] item in
+            self?.select(item, screen: screen, menu: snapshot.menu)
+        }
+        let started = ProcessInfo.processInfo.systemUptime
         // 快速切換 App 或操作選單時，系統可能略過游標移動事件。只在展開期間定時檢查位置。
         var outsideSince: TimeInterval?
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
             let now = ProcessInfo.processInfo.systemUptime
+            if snapshot.items.isEmpty && now - started > 2.2 && !layout.frame.contains(pointer) { break }
             if layout.contains(pointer, menu: snapshot.menu) {
                 outsideSince = nil
             } else if let outsideSince {
@@ -172,16 +219,20 @@ final class BarController {
         if panel.isVisible { panel.dismiss() }
     }
 
-    private func select(_ item: StatusItem, screen: CGRect) {
+    private func select(_ item: StatusItem, screen: CGRect, menu: MenuBar) {
         dismiss()
         blockUntilExit = true
-        Task {
-            if !(await access.press(item)) {
-                // 若項目不支援 AXPress，就交回原生選單列，不猜測點按座標。
-                if let menu = await access.reveal(on: screen) {
-                    track(menu: menu, screen: screen, grace: 1.5)
-                }
-            }
+        hoverTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.hoverTask = nil } }
+            guard !(await self.access.press(item)), !Task.isCancelled else { return }
+            // 不自動展開包含下排項目的完整清單。特殊選單保留原生操作入口。
+            let layout = RowLayout(
+                menu: menu, screen: screen, pointer: self.pointer, count: 0, side: .left,
+                notice: String(localized: "請按住 Option 點雙箭頭，使用原選單"))
+            self.panel.show(items: [], layout: layout, primaryHeight: self.primaryHeight) { _ in }
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { self.panel.dismiss() }
         }
     }
 
@@ -199,6 +250,7 @@ final class BarController {
     }
 
     private func track(menu: MenuBar, screen: CGRect, grace: TimeInterval = 0) {
+        indicator.remember(nil)
         nativeTask?.cancel()
         let earliestClose = ProcessInfo.processInfo.systemUptime + grace
         native = NativeSession(menu: menu)

@@ -50,6 +50,7 @@ extension ArrangementEditorModel {
         guard !selection.area.isBottom else { return }
         let selected = selectedKeys
         guard !selected.isEmpty else { return }
+        customizeCurrentRow()
         draft.add(selected)
         clearSelection()
     }
@@ -107,13 +108,9 @@ extension ArrangementEditorModel {
         let group = moveKeys(for: icon, fromBottom: movement.fromBottom)
         guard !group.isEmpty else { return }
         if bottomBounds.contains(movement.point), !stripBounds.isNull {
-            if movement.fromBottom { customizeCurrentRow() }
             guard let index = insertion(at: movement.point) else { return }
-            if movement.fromBottom {
-                draft.place(group, at: index)
-            } else {
-                draft.place(group, at: draft.usesSelection ? index : draft.keys.count)
-            }
+            customizeCurrentRow()
+            draft.place(group, at: index)
             selection.selectAll(group, in: .bottom)
         } else if movement.fromBottom && sourceBounds.contains(movement.point) {
             customizeCurrentRow()
