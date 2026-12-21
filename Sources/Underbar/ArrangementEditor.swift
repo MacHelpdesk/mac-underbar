@@ -63,6 +63,10 @@ final class ArrangementEditorModel {
     var message: String?
     var hint: String?
     private let reader = MenuAccess()
+    var selection = IconSelection()
+    var marquee: CGRect?
+    var scrollTarget: IconScrollTarget?
+    @ObservationIgnored var iconFrames = IconFrames()
     var drag: DragLocation?
     var sourceBounds = CGRect.null
     var bottomBounds = CGRect.null
@@ -87,21 +91,6 @@ final class ArrangementEditorModel {
         return CGPoint(x: max(bottomBounds.minX + 4, min(x, bottomBounds.maxX - 4)), y: bottomBounds.midY)
     }
 
-    func finishDrag(_ movement: DragLocation) {
-        defer { drag = nil }
-        if movement.fromBottom, bottomBounds.contains(movement.point),
-            bottom.contains(where: { $0.id == movement.token.id })
-        {
-            customizeCurrentRow()
-        }
-        if let index = insertion(at: movement.point) {
-            let before = draft.usesSelection && index < draft.keys.count ? draft.keys[index] : nil
-            drop(movement.token, before: before)
-        } else if movement.fromBottom && sourceBounds.contains(movement.point) {
-            returnToSystem(movement.token)
-        }
-    }
-
     init(original: RowArrangement) {
         self.original = original
         draft = original
@@ -121,7 +110,7 @@ final class ArrangementEditorModel {
     var missingCount: Int { bottom.filter(\.unavailable).count }
 
     func populate(_ icons: [CatalogIcon]) {
-        drag = nil
+        clearSelection()
         inventory = icons
         catalog = [:]
         for icon in icons {
@@ -173,7 +162,7 @@ final class ArrangementEditorModel {
         hint = nil
     }
 
-    private func customizeCurrentRow() {
+    func customizeCurrentRow() {
         guard !draft.usesSelection else { return }
         var value = RowArrangement()
         value.mode = .selection
@@ -224,8 +213,11 @@ struct ArrangementEditor: View {
             ArrangementBoard(editor: editor)
             Divider()
             HStack {
-                Button("還原預設") { editor.draft = RowArrangement() }
-                    .disabled(editor.draft == RowArrangement())
+                Button("還原預設") {
+                    editor.clearSelection()
+                    editor.draft = RowArrangement()
+                }
+                .disabled(editor.draft == RowArrangement())
                 Spacer()
                 Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
                 Button("套用") {
@@ -249,7 +241,7 @@ struct ArrangementBoard: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("排列圖示").font(.title2.bold())
-                    Text("點一下或拖到下排，就能加入捷徑。原圖示會留在 macOS 選單列。")
+                    Text("從空白處拖曳框選，按住 Shift 連選，或按住 ⌘ 逐個增減。")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -274,7 +266,17 @@ struct ArrangementBoard: View {
             BottomGroup(editor: editor)
             ArrangementNote(editor: editor)
         }
+        .overlay { BoardInput(editor: editor) }
         .overlay(alignment: .topLeading) {
+            if let box = editor.marquee {
+                Rectangle()
+                    .fill(Color.accentColor.opacity(0.12))
+                    .overlay { Rectangle().strokeBorder(Color.accentColor, lineWidth: 1) }
+                    .frame(width: box.width, height: box.height)
+                    .position(x: box.midX, y: box.midY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if let drag = editor.drag, let icon = editor.draggedIcon {
                 if let position = editor.marker {
                     Capsule().fill(.tint).frame(width: 3, height: 38)
@@ -283,6 +285,13 @@ struct ArrangementBoard: View {
                 CatalogImage(icon: icon)
                     .frame(width: 42, height: 42)
                     .background(.regularMaterial, in: .rect(cornerRadius: 11))
+                    .overlay(alignment: .topTrailing) {
+                        if editor.dragCount > 1 {
+                            Text(editor.dragCount, format: .number).font(.caption.bold())
+                                .foregroundStyle(.white).padding(.horizontal, 5).frame(minHeight: 18)
+                                .background(.tint, in: Capsule()).offset(x: 7, y: -6)
+                        }
+                    }
                     .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
                     .position(drag.point)
                     .allowsHitTesting(false)
@@ -297,19 +306,23 @@ private struct ArrangementHelp: View {
     @State private var open = false
 
     var body: some View {
-        Button("如何調整原圖示", systemImage: "questionmark.circle") { open.toggle() }
+        Button("如何選取和排列圖示", systemImage: "questionmark.circle") { open.toggle() }
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("如何調整原圖示")
+            .help("如何選取和排列圖示")
             .popover(isPresented: $open) {
                 VStack(alignment: .leading, spacing: 8) {
+                    Text("一次選取多個圖示").font(.headline)
+                    Text("從空白處拖曳可框選。按住 Shift 點選另一個圖示可連選，按住 ⌘ 點選可增減項目。")
+                    Text("⌘A 全選目前這一區，Esc 取消選取。已選取下排圖示時，按 Delete 可整組移除。")
+                    Divider()
                     Text("調整原圖示").font(.headline)
                     Text("要改變上排的順序，請按住 ⌘ 在螢幕上方的選單列內左右拖移圖示，再點「重新讀取」。")
                     Text("macOS 會依空間決定哪些圖示收在左側。下排只加入捷徑，不會移除原圖示。")
                         .foregroundStyle(.secondary)
                 }
-                .frame(width: 265, alignment: .leading)
+                .frame(width: 288, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(3)
                 .padding()
@@ -317,33 +330,54 @@ private struct ArrangementHelp: View {
     }
 }
 
-private struct IconGesture: ViewModifier {
+private struct SelectionStyle: ViewModifier {
     let editor: ArrangementEditorModel
     let icon: CatalogIcon
-    let fromBottom: Bool
-    @GestureState private var moving = false
+    let area: IconArea
+
+    func body(content: Content) -> some View {
+        let selected = editor.selection.contains(icon.key, in: area)
+        content
+            .background(Color.accentColor.opacity(selected ? 0.14 : 0), in: .rect(cornerRadius: 10))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .opacity(editor.drag?.fromBottom == area.isBottom && selected ? 0.52 : 1)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(BoardSpace.layout))
+            } action: { frame in
+                if let key = icon.key { editor.iconFrames.frames[area, default: [:]][key] = frame }
+            }
+    }
+}
+
+private struct ScrollWhileSelecting: ViewModifier {
+    let editor: ArrangementEditorModel
+    let area: IconArea
+    @State private var position = ScrollPosition()
 
     func body(content: Content) -> some View {
         content
-            .opacity(moving ? 0.45 : 1)
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 5, coordinateSpace: .named(BoardSpace.layout))
-                    .updating($moving) { _, state, _ in state = true }
-                    .onChanged { value in
-                        guard icon.key != nil else { return }
-                        editor.drag = DragLocation(
-                            token: IconDrag(id: icon.id), point: value.location,
-                            fromBottom: fromBottom)
-                    }
-                    .onEnded { value in
-                        editor.finishDrag(
-                            DragLocation(
-                                token: IconDrag(id: icon.id), point: value.location,
-                                fromBottom: fromBottom))
-                    }
-            )
-            .onChange(of: moving) {
-                if !moving, editor.drag?.token.id == icon.id { editor.drag = nil }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: ScrollRange.self) { geometry in
+                let rect = geometry.visibleRect
+                return area.isBottom
+                    ? ScrollRange(offset: rect.minX, limit: geometry.contentSize.width - rect.width)
+                    : ScrollRange(offset: rect.minY, limit: geometry.contentSize.height - rect.height)
+            } action: { _, range in
+                editor.iconFrames.scroll[area] = range
+            }
+            .onChange(of: editor.scrollTarget) {
+                guard let target = editor.scrollTarget, target.area == area else { return }
+                if area.isBottom {
+                    position.scrollTo(x: target.offset)
+                } else {
+                    position.scrollTo(y: target.offset)
+                }
             }
     }
 }
@@ -366,14 +400,29 @@ private struct NativeIconGroup: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 4) {
-                    ForEach(icons) { icon in
-                        SourceButton(icon: icon, editor: editor)
+                Grid(horizontalSpacing: 3, verticalSpacing: 4) {
+                    ForEach(0..<((icons.count + 6) / 7), id: \.self) { row in
+                        GridRow {
+                            ForEach(icons.dropFirst(row * 7).prefix(7)) { icon in
+                                SourceButton(icon: icon, editor: editor).frame(maxWidth: .infinity)
+                            }
+                            if row == 0 && icons.count < 7 {
+                                ForEach(icons.count..<7, id: \.self) { _ in
+                                    Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                                }
+                            }
+                        }
                     }
                 }
                 .padding(.vertical, 3)
             }
+            .modifier(ScrollWhileSelecting(editor: editor, area: overflow ? .left : .top))
             .frame(height: editor.gridHeight)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(BoardSpace.layout))
+            } action: {
+                editor.iconFrames.viewports[overflow ? .left : .top] = $0
+            }
             .overlay {
                 if icons.isEmpty && editor.loaded {
                     Text(overflow ? "目前沒有收起的圖示" : "目前沒有可加入的圖示").foregroundStyle(.secondary)
@@ -385,6 +434,11 @@ private struct NativeIconGroup: View {
         .background(.background.opacity(0.72), in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).stroke(.quaternary) }
         .contentShape(Rectangle())
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named(BoardSpace.layout))
+        } action: {
+            editor.iconFrames.areas[overflow ? .left : .top] = $0
+        }
     }
 }
 
@@ -395,13 +449,14 @@ private struct SourceButton: View {
 
     var body: some View {
         let chosen = editor.draft.usesSelection && icon.key.map(editor.draft.keys.contains) == true
+        let area: IconArea = icon.overflow ? .left : .top
         Button {
-            editor.toggle(icon)
+            editor.select(icon, in: area, flags: NSApp.currentEvent?.modifierFlags ?? [])
         } label: {
             CatalogImage(icon: icon)
                 .frame(width: 38, height: 37)
                 .background(
-                    Color.accentColor.opacity(chosen ? 0.14 : hover ? 0.08 : 0), in: .rect(cornerRadius: 10)
+                    Color.accentColor.opacity(hover ? 0.08 : 0), in: .rect(cornerRadius: 10)
                 )
                 .overlay(alignment: .bottomTrailing) {
                     if chosen {
@@ -422,7 +477,20 @@ private struct SourceButton: View {
             hover = inside
             editor.hint = inside ? icon.name : nil
         }
-        .modifier(IconGesture(editor: editor, icon: icon, fromBottom: false))
+        .modifier(SelectionStyle(editor: editor, icon: icon, area: area))
+        .accessibilityAction(named: Text(chosen ? "從下排移除" : "加入下排")) { editor.activate(icon, in: area) }
+        .contextMenu {
+            Button("加入下排", systemImage: "plus") {
+                if !editor.selection.contains(icon.key, in: area) { editor.select(icon, in: area) }
+                editor.addSelection()
+            }
+            if chosen {
+                Button("從下排移除", systemImage: "minus") {
+                    if !editor.selection.contains(icon.key, in: area) { editor.select(icon, in: area) }
+                    editor.removeSelection()
+                }
+            }
+        }
     }
 }
 
@@ -460,7 +528,7 @@ private struct BottomGroup: View {
                 Text(editor.bottom.count - editor.missingCount, format: .number)
                     .foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
-                Picker("下排內容", selection: $editor.draft.mode) {
+                Picker("下排內容", selection: Binding(get: { editor.draft.mode }, set: editor.pickMode)) {
                     Text("左側全部").tag(RowArrangement.Mode.overflow)
                     Text("只顯示自選圖示").tag(RowArrangement.Mode.selection)
                 }
@@ -484,6 +552,7 @@ private struct BottomGroup: View {
                     .padding(.vertical, 7)
                     .contentShape(Rectangle())
                 }
+                .modifier(ScrollWhileSelecting(editor: editor, area: .bottom))
                 .onChange(of: editor.draft.keys) { previous, current in
                     if current.count > previous.count, let icon = editor.bottom.last, current.last != previous.last
                     {
@@ -497,6 +566,8 @@ private struct BottomGroup: View {
                 $0.frame(in: .named(BoardSpace.layout))
             } action: {
                 editor.bottomBounds = $0
+                editor.iconFrames.areas[.bottom] = $0
+                editor.iconFrames.viewports[.bottom] = $0
             }
             .background(Color.accentColor.opacity(targeted ? 0.16 : 0.06), in: .rect(cornerRadius: 14))
             .overlay {
@@ -519,45 +590,33 @@ private struct BottomButton: View {
 
     var body: some View {
         Button {
-            editor.returnToSystem(IconDrag(id: icon.id))
+            editor.select(icon, in: .bottom, flags: NSApp.currentEvent?.modifierFlags ?? [])
         } label: {
             CatalogImage(icon: icon)
                 .frame(width: 44, height: 44)
                 .background(.background.opacity(hover ? 0.85 : 0), in: .rect(cornerRadius: 11))
-                .overlay(alignment: .topTrailing) {
-                    if hover {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
-                            .font(.caption).accessibilityHidden(true)
-                    }
-                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(icon.key == nil)
-        .modifier(IconGesture(editor: editor, icon: icon, fromBottom: true))
+        .modifier(SelectionStyle(editor: editor, icon: icon, area: .bottom))
         .accessibilityLabel(Text(verbatim: icon.name))
-        .accessibilityHint(Text("從下排移除"))
+        .accessibilityAction(named: Text("從下排移除")) { editor.removeGroup(containing: icon) }
         .help(icon.name)
         .onHover { inside in
             hover = inside
             editor.hint = inside ? icon.name : nil
         }
         .contextMenu {
-            if let key = icon.key, editor.draft.usesSelection {
-                Button("向左移", systemImage: "arrow.left") { editor.draft.step(key, by: -1) }
-                    .disabled(editor.draft.keys.first == key)
-                Button("向右移", systemImage: "arrow.right") { editor.draft.step(key, by: 1) }
-                    .disabled(editor.draft.keys.last == key)
-                Divider()
-                Button("從下排移除", systemImage: "minus.circle") { editor.draft.remove(key) }
-            }
+            Button("向左移", systemImage: "arrow.left") { editor.adjustGroup(containing: icon, by: -1) }
+                .disabled(!editor.canStep(icon, by: -1))
+            Button("向右移", systemImage: "arrow.right") { editor.adjustGroup(containing: icon, by: 1) }
+                .disabled(!editor.canStep(icon, by: 1))
+            Divider()
+            Button("從下排移除", systemImage: "minus.circle") { editor.removeGroup(containing: icon) }
         }
-        .accessibilityAction(named: Text("向左移")) {
-            if let key = icon.key { editor.draft.step(key, by: -1) }
-        }
-        .accessibilityAction(named: Text("向右移")) {
-            if let key = icon.key { editor.draft.step(key, by: 1) }
-        }
+        .accessibilityAction(named: Text("向左移")) { editor.adjustGroup(containing: icon, by: -1) }
+        .accessibilityAction(named: Text("向右移")) { editor.adjustGroup(containing: icon, by: 1) }
     }
 }
 
@@ -565,28 +624,49 @@ private struct ArrangementNote: View {
     let editor: ArrangementEditorModel
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 9) {
             if let movement = editor.drag {
                 if movement.fromBottom && editor.sourceBounds.contains(movement.point) {
-                    Label("放開即可從下排移除", systemImage: "minus.circle")
+                    Label("放開即可從下排移除 \(editor.dragCount) 個圖示", systemImage: "minus.circle")
                 } else {
-                    Text("放到下排的藍線位置，就能加入或調整順序。")
+                    Text("放到藍線位置即可移動 \(editor.dragCount) 個圖示。")
                 }
             } else if let message = editor.message {
                 Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            } else if !editor.selection.keys.isEmpty {
+                SelectionActions(editor: editor)
             } else if let hint = editor.hint {
                 Text(verbatim: hint).fontWeight(.medium)
             } else if editor.missingCount > 0 {
                 Text("有 \(editor.missingCount) 個圖示目前無法使用。App 重開後會再比對。")
-            } else if !editor.draft.usesSelection {
-                Text("下排目前顯示左側全部圖示。點上方圖示可自選，點下排圖示可移除。")
-            } else if editor.draft.keys.isEmpty {
-                Text("下排留空時不會展開。重新打開 Underbar 即可再調整。")
             } else {
-                Text("拖曳下排圖示可調整順序，點一下即可移除。按雙箭頭仍會展開左側全部圖示。")
+                Text("拖曳已選的圖示可整組移動。按兩下可加入或移除單一捷徑。原圖示仍由 macOS 管理。")
             }
         }
+        .controlSize(.small)
         .font(.callout).foregroundStyle(.secondary)
-        .lineLimit(2).frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+        .lineLimit(1).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+    }
+}
+
+private struct SelectionActions: View {
+    let editor: ArrangementEditorModel
+
+    var body: some View {
+        let keys = editor.selection.keys
+        let lower = editor.selection.area.isBottom
+        HStack(spacing: 9) {
+            Text("已選取 \(keys.count) 個").monospacedDigit().fontWeight(.medium)
+            if let hint = editor.hint { Text(verbatim: hint).truncationMode(.middle) }
+            Spacer(minLength: 6)
+            Button("取消選取", action: editor.clearSelection)
+            if lower || (editor.draft.usesSelection && !keys.isDisjoint(with: editor.draft.keys)) {
+                Button("從下排移除", systemImage: "minus", action: editor.removeSelection)
+            }
+            if !lower {
+                Button("加入下排", systemImage: "plus", action: editor.addSelection)
+                    .disabled(editor.draft.usesSelection && keys.isSubset(of: editor.draft.keys))
+            }
+        }
     }
 }
