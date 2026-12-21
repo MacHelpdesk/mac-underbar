@@ -56,6 +56,7 @@ final class Underbar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateSettings() {
+        controller.arrangement = model.arrangement
         controller.spacing = model.spacing.rowCurrent
         controller.hoverDelay = HoverDelay.duration(tenths: model.spacing.delayCurrent)
     }

@@ -25,9 +25,21 @@ struct MenuBar: Equatable, Sendable {
         }
     }
 
+    /// 有自選項目時，沒有雙箭頭的螢幕也能展開。僅接受同一列的狀態圖示範圍。
+    init?(frame: CGRect, statusArea: CGRect) {
+        guard frame.width > frame.height, (12...80).contains(frame.height),
+            !statusArea.isEmpty, frame.contains(statusArea.center), statusArea.intersects(frame),
+            statusArea.minX >= frame.minX, statusArea.maxX <= frame.maxX + 1
+        else { return nil }
+        self.frame = frame
+        indicator = .null
+        expanded = false
+        statusStart = statusArea.minX
+    }
+
     /// macOS 27 會把收起的項目靠齊雙箭頭的右緣。文字較長時，左緣可能離箭頭很遠。
     func isOverflowItem(_ rect: CGRect) -> Bool {
-        !expanded && !rect.isEmpty && frame.contains(rect.center)
+        !indicator.isNull && !expanded && !rect.isEmpty && frame.contains(rect.center)
             && rect.intersects(indicator) && abs(rect.maxX - indicator.maxX) <= 2
     }
 
@@ -36,7 +48,7 @@ struct MenuBar: Equatable, Sendable {
     }
 
     func isOverIndicator(_ point: CGPoint) -> Bool {
-        indicator.insetBy(dx: -5, dy: -4).contains(point)
+        !indicator.isNull && indicator.insetBy(dx: -5, dy: -4).contains(point)
     }
 
     /// 選單視窗包含陰影，可能超出螢幕上緣。

@@ -3,6 +3,9 @@ import AppKit
 @MainActor
 final class BarController {
     private let access = MenuAccess()
+    var arrangement = RowArrangement() {
+        didSet { if oldValue != arrangement { dismiss() } }
+    }
     var spacing = SpacingStore.fallback
     var hoverDelay = HoverDelay.duration(tenths: HoverDelay.defaultTenths) {
         didSet {
@@ -116,7 +119,7 @@ final class BarController {
                 // 略過快速滑過的游標。先查範圍，滿足停留時間後才讀取各個圖示。
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
-                let menu = await self.access.read(on: screen)?.menu
+                let menu = await self.access.read(on: screen, arrangement: self.arrangement)?.menu
                 guard !Task.isCancelled else { return }
                 guard let menu, !menu.expanded else {
                     self.hover = nil
@@ -135,7 +138,7 @@ final class BarController {
     private func showWhileHovering(on screen: CGRect) async {
         let p = pointer
         guard screen.contains(p), p.y < screen.minY + 48, NSEvent.pressedMouseButtons == 0,
-            let snapshot = await access.read(on: screen, pointer: p),
+            let snapshot = await access.read(on: screen, pointer: p, arrangement: arrangement),
             !Task.isCancelled, NSEvent.pressedMouseButtons == 0, !snapshot.items.isEmpty,
             snapshot.menu.isOverStatusItems(pointer), !Self.hasMenu(attachedTo: snapshot.menu)
         else { return }

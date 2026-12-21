@@ -1,0 +1,99 @@
+import Foundation
+
+/// 同一個 App 可以有數個項目。數量不符時先保留原設定，不把捷徑指向其他按鈕。
+struct RowKey: Hashable, Codable, Sendable {
+    let source: String
+    let number: Int
+    let total: Int
+
+    init(source: String, number: Int = 1, total: Int = 1) {
+        self.source = source
+        self.number = number
+        self.total = total
+    }
+
+    var valid: Bool {
+        !source.isEmpty && source.count <= 512 && !source.contains("/")
+            && number > 0 && number <= total && total <= 1024
+    }
+
+    var ordinal: Int? { total > 1 ? number : nil }
+}
+
+struct RowArrangement: Equatable, Codable, Sendable {
+    enum Mode: String, Codable { case overflow, selection }
+    var mode: Mode = .overflow
+    private(set) var keys: [RowKey] = []
+
+    var usesSelection: Bool { mode == .selection }
+
+    /// 只從這次找到的按鈕建立捷徑。已離開的 App 不佔位置，重開後會回到原本的順序。
+    func resolve(_ items: [StatusItem]) -> [StatusItem] {
+        guard usesSelection else { return items.filter(\.isOverflow) }
+        var matches = [RowKey: StatusItem]()
+        var duplicates = Set<RowKey>()
+        for item in items {
+            guard let key = item.rowKey else { continue }
+            if matches.updateValue(item, forKey: key) != nil { duplicates.insert(key) }
+        }
+        return keys.compactMap { duplicates.contains($0) ? nil : matches[$0] }
+    }
+
+    mutating func place(_ key: RowKey, before destination: RowKey? = nil) {
+        guard key.valid, destination != key else { return }
+        mode = .selection
+        keys.removeAll { $0 == key }
+        let index = destination.flatMap { keys.firstIndex(of: $0) } ?? keys.endIndex
+        keys.insert(key, at: index)
+    }
+
+    mutating func remove(_ key: RowKey) {
+        keys.removeAll { $0 == key }
+    }
+
+    mutating func step(_ key: RowKey, by direction: Int) {
+        guard let index = keys.firstIndex(of: key), direction == -1 || direction == 1,
+            keys.indices.contains(index + direction)
+        else { return }
+        keys.swapAt(index, index + direction)
+    }
+
+    var valid: Bool {
+        keys.count <= 1024 && keys.allSatisfy(\.valid) && Set(keys).count == keys.count
+    }
+}
+
+/// 和間距備份各自儲存。只寫入選取的識別碼與順序，不儲存圖像、視窗標題或選單內容。
+struct ArrangementStore {
+    enum Failure: Error { case invalid, changedElsewhere }
+    let file: URL
+
+    init(file: URL? = nil) {
+        self.file =
+            file
+            ?? FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: ".config/mac-second-row/arrangement.plist")
+    }
+
+    func load() throws -> RowArrangement {
+        guard FileManager.default.fileExists(atPath: file.path) else { return RowArrangement() }
+        let value = try PropertyListDecoder().decode(RowArrangement.self, from: Data(contentsOf: file))
+        guard value.valid else { throw Failure.invalid }
+        return value
+    }
+
+    func save(_ value: RowArrangement, replacing previous: RowArrangement) throws {
+        guard value.valid else { throw Failure.invalid }
+        guard try load() == previous else { throw Failure.changedElsewhere }
+        guard value != previous else { return }
+        let manager = FileManager.default
+        if value == RowArrangement() {
+            try manager.removeItem(at: file)
+            return
+        }
+        try manager.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try PropertyListEncoder().encode(value).write(to: file, options: .atomic)
+    }
+}
