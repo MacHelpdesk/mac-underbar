@@ -4,16 +4,21 @@ import SwiftUI
 @MainActor @Observable
 final class WelcomeModel {
     let spacing: SpacingSettings
+    let arrangementStore: ArrangementStore
+    var arrangement: RowArrangement
     var authorized = false
     var loginStatus = SMAppService.mainApp.status
     var loginError = false
 
-    init(spacing: SpacingSettings = SpacingSettings()) {
+    init(spacing: SpacingSettings = SpacingSettings(), arrangementStore: ArrangementStore = ArrangementStore()) {
         self.spacing = spacing
+        self.arrangementStore = arrangementStore
+        self.arrangement = (try? arrangementStore.load()) ?? RowArrangement()
     }
 
     func reload() {
         spacing.reload()
+        arrangement = (try? arrangementStore.load()) ?? RowArrangement()
         loginStatus = SMAppService.mainApp.status
         loginError = false
     }
@@ -46,6 +51,7 @@ struct Welcome: View {
     let model: WelcomeModel
     let settingsChanged: () -> Void
     let finish: () -> Void
+    @State private var arranging = false
 
     var body: some View {
         VStack(spacing: 19) {
@@ -61,6 +67,24 @@ struct Welcome: View {
                 }
             Explanation(delayTenths: model.spacing.delaySelection)
             if model.authorized {
+                HStack {
+                    Button("排列圖示…", systemImage: "rectangle.2.swap") { arranging = true }
+                    Spacer()
+                    if model.arrangement.usesSelection {
+                        Text("下排已選 \(model.arrangement.keys.count) 個圖示").foregroundStyle(.secondary)
+                    } else {
+                        Text("下排顯示左側全部圖示").foregroundStyle(.secondary)
+                    }
+                }
+                .sheet(isPresented: $arranging) {
+                    ArrangementEditor(original: model.arrangement, store: model.arrangementStore) { updated in
+                        model.arrangement = updated
+                        settingsChanged()
+                        arranging = false
+                    } onCancel: {
+                        arranging = false
+                    }
+                }
                 RowControls(settings: model.spacing, changed: settingsChanged)
                 RunningControls(model: model)
             } else {

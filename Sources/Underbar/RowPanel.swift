@@ -90,7 +90,7 @@ final class RowPanel: NSPanel {
         var ordinals = [pid_t: Int]()
         for (index, item) in items.enumerated() {
             ordinals[item.pid, default: 0] += 1
-            let ordinal = (totals[item.pid] ?? 0) > 1 ? ordinals[item.pid] : nil
+            let ordinal = item.rowKey?.ordinal ?? ((totals[item.pid] ?? 0) > 1 ? ordinals[item.pid] : nil)
             let button = ItemButton(item: item, ordinal: ordinal, action: onPress)
             button.detail = detail
             button.frame = CGRect(
@@ -145,30 +145,14 @@ private final class ItemButton: NSButton {
         toolTip = name
         setAccessibilityLabel(name)
         setAccessibilityHelp(String(localized: "開啟選單列項目"))
-        if let id = item.systemIdentifier {
-            let symbol = Self.symbols[id] ?? "menubar.rectangle"
-            image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
-            symbolConfiguration = .init(pointSize: 16, weight: .medium)
-        } else if let icon = app?.icon?.copy() as? NSImage {
-            icon.size = NSSize(width: 26, height: 26)
-            image = icon
-        } else {
-            image = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: name)
-        }
+        image = item.icon(size: 26)
+        if item.systemIdentifier != nil { symbolConfiguration = .init(pointSize: 16, weight: .medium) }
         target = self
         self.action = #selector(trigger)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    private static let symbols = [
-        "com.apple.menuextra.wifi": "wifi", "com.apple.menuextra.battery": "battery.100",
-        "com.apple.menuextra.sound": "speaker.wave.2",
-        "com.apple.menuextra.bluetooth": "dot.radiowaves.left.and.right",
-        "com.apple.menuextra.focusmode": "moon", "com.apple.menuextra.clock": "clock",
-        "com.apple.menuextra.timemachine": "clock.arrow.circlepath",
-    ]
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -228,4 +212,29 @@ private final class ItemButton: NSButton {
     }
 
     @objc private func trigger() { invoke(item) }
+}
+
+extension StatusItem {
+    @MainActor
+    func icon(size: CGFloat) -> NSImage {
+        if let identifier = systemIdentifier,
+            let symbol = NSImage(systemSymbolName: Self.symbols[identifier] ?? "menubar.rectangle",
+                                 accessibilityDescription: label) {
+            return symbol
+        }
+        if let icon = NSRunningApplication(processIdentifier: pid)?.icon?.copy() as? NSImage {
+            icon.size = NSSize(width: size, height: size)
+            return icon
+        }
+        return NSImage(systemSymbolName: "app.dashed", accessibilityDescription: label) ?? NSImage()
+    }
+
+    private static let symbols = [
+        "com.apple.menuextra.wifi": "wifi", "com.apple.menuextra.battery": "battery.100",
+        "com.apple.menuextra.sound": "speaker.wave.2",
+        "com.apple.menuextra.bluetooth": "dot.radiowaves.left.and.right",
+        "com.apple.menuextra.focusmode": "moon", "com.apple.menuextra.clock": "clock",
+        "com.apple.menuextra.timemachine": "clock.arrow.circlepath",
+        "com.apple.menuextra.display": "display", "com.apple.menuextra.controlcenter": "switch.2",
+    ]
 }

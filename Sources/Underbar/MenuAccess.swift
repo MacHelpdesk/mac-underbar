@@ -6,6 +6,28 @@ struct StatusItem: Identifiable, Sendable {
     let pid: pid_t
     let systemIdentifier: String?
     let label: String?
+    var isOverflow = true
+    var rowKey: RowKey?
+    var nativeX: CGFloat = 0
+
+    /// 每次點按仍使用新取得的 UUID。穩定識別碼只用來選取、排序這次找到的項目。
+    static func numbered(_ items: [StatusItem], sources: [pid_t: String]) -> [StatusItem] {
+        let identifiers = items.map { item -> String? in
+            if let id = item.systemIdentifier, !id.isEmpty { return "system." + id }
+            return sources[item.pid].map { "app." + $0 }
+        }
+        let totals = Dictionary(grouping: identifiers.compactMap { $0 }, by: { $0 }).mapValues(\.count)
+        var numbers = [String: Int]()
+        return zip(items, identifiers).map { value, source in
+            var item = value
+            if let source, let total = totals[source] {
+                numbers[source, default: 0] += 1
+                let key = RowKey(source: source, number: numbers[source] ?? 1, total: total)
+                if key.valid { item.rowKey = key }
+            }
+            return item
+        }
+    }
 }
 
 struct BarSnapshot: Sendable {
@@ -22,19 +44,34 @@ actor MenuAccess {
 
     private struct Host {
         let menu: MenuBar
-        let indicator: AXUIElement
+        let indicator: AXUIElement?
         let children: [AXUIElement]
         let pid: pid_t
     }
 
     private var targets: [UUID: Target] = [:]
 
-    func read(on screen: CGRect, pointer: CGPoint? = nil) -> BarSnapshot? {
-        guard let host = host(on: screen) else { return nil }
+    func read(
+        on screen: CGRect, pointer: CGPoint? = nil, arrangement: RowArrangement = RowArrangement()
+    ) -> BarSnapshot? {
+        guard let host = host(on: screen, allowNoIndicator: arrangement.usesSelection) else { return nil }
         guard !host.menu.expanded, let pointer, host.menu.isOverStatusItems(pointer) else {
             return BarSnapshot(menu: host.menu, items: [])
         }
+        let items = collect(host, includeVisible: arrangement.usesSelection)
+        return BarSnapshot(menu: host.menu, items: arrangement.resolve(items))
+    }
+
+    /// 設定視窗使用獨立的 MenuAccess，不清除使用中面板的點按目標。
+    func inventory(on screen: CGRect) -> BarSnapshot? {
+        guard let host = host(on: screen, allowNoIndicator: true) else { return nil }
+        let items = host.menu.expanded ? [] : collect(host, includeVisible: true)
+        return BarSnapshot(menu: host.menu, items: items)
+    }
+
+    private func collect(_ host: Host, includeVisible: Bool) -> [StatusItem] {
         targets.removeAll(keepingCapacity: true)
+        var sources = [pid_t: String]()
         var items: [StatusItem] = []
         for group in host.children {
             let fields = group.fields([
@@ -42,7 +79,8 @@ actor MenuAccess {
             ])
             guard fields.count == 4, fields[0] as? String == kAXGroupRole,
                 let rect = Self.rect(position: fields[1], size: fields[2]),
-                host.menu.isOverflowItem(rect),
+                !rect.isEmpty, host.menu.frame.contains(rect.center),
+                host.menu.isOverflowItem(rect) || (includeVisible && host.menu.isOverStatusItems(rect.center)),
                 let child = (fields[3] as? [AXUIElement])?.first
             else { continue }
 
@@ -63,11 +101,15 @@ actor MenuAccess {
             let item = StatusItem(
                 id: UUID(), pid: pid,
                 systemIdentifier: isSystem ? button.string(kAXIdentifierAttribute) : nil,
-                label: isSystem ? button.string(kAXDescriptionAttribute) : nil)
+                label: isSystem ? button.string(kAXDescriptionAttribute) : nil,
+                isOverflow: host.menu.isOverflowItem(rect), nativeX: rect.minX)
+            if includeVisible, !isSystem, sources[pid] == nil {
+                sources[pid] = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            }
             targets[item.id] = Target(group: group, button: button)
             items.append(item)
         }
-        return BarSnapshot(menu: host.menu, items: items)
+        return includeVisible ? StatusItem.numbered(items, sources: sources) : items
     }
 
     /// 同一個 App 可能有多個圖示，只讀取游標所指項目的簡短說明。
@@ -106,7 +148,8 @@ actor MenuAccess {
     func reveal(on screen: CGRect) async -> MenuBar? {
         guard let current = host(on: screen) else { return nil }
         if current.menu.expanded { return current.menu }
-        guard AXUIElementPerformAction(current.indicator, kAXPressAction as CFString) == .success
+        guard let indicator = current.indicator,
+            AXUIElementPerformAction(indicator, kAXPressAction as CFString) == .success
         else { return nil }
         try? await Task.sleep(for: .milliseconds(150))
         guard let menu = host(on: screen)?.menu, menu.expanded else { return nil }
@@ -116,9 +159,9 @@ actor MenuAccess {
     func collapse(on screen: CGRect) {
         // 再次確認狀態，以免重新展開使用者剛收起的選單列。
         guard let host = host(on: screen), host.menu.expanded,
-            host.indicator.string(kAXIdentifierAttribute) == MenuBar.expandedID
+            let indicator = host.indicator, indicator.string(kAXIdentifierAttribute) == MenuBar.expandedID
         else { return }
-        AXUIElementPerformAction(host.indicator, kAXPressAction as CFString)
+        AXUIElementPerformAction(indicator, kAXPressAction as CFString)
     }
 
     /// 只列出選單列的擁有者，不讀 App 的視窗或選單內容。沒有雙箭頭時也可以調間距。
@@ -150,26 +193,43 @@ actor MenuAccess {
         return agent
     }
 
-    private func host(on screen: CGRect) -> Host? {
+    private func host(on screen: CGRect, allowNoIndicator: Bool = false) -> Host? {
         guard let agent = menuAgent(), let pid = agent.pid else { return nil }
+        let menuExtras = agent.element(kAXExtrasMenuBarAttribute)
+        let extras = menuExtras?.frame
+        let live = menuExtras?.elements(kAXChildrenAttribute) ?? []
+        var fallback: Host?
+        var plain: Host?
         for window in agent.elements(kAXWindowsAttribute) {
             guard let frame = window.frame, abs(frame.minY - screen.minY) < 3,
                 frame.width > screen.width * 0.7, screen.contains(frame.center)
             else { continue }
             let children = window.elements(kAXChildrenAttribute)
+            // 切換桌面後可能同時保留空白遮罩及舊的選單列，只優先使用目前的輔助使用項目。
+            guard !children.isEmpty else { continue }
             for indicator in children.reversed() {
                 guard let identifier = indicator.string(kAXIdentifierAttribute),
                     identifier == MenuBar.collapsedID || identifier == MenuBar.expandedID,
                     indicator.string(kAXRoleAttribute) == kAXButtonRole,
                     let rect = indicator.frame,
-                    let menu = MenuBar(
-                        frame: frame, indicator: rect, identifier: identifier,
-                        extras: agent.element(kAXExtrasMenuBarAttribute)?.frame)
+                    let menu = MenuBar(frame: frame, indicator: rect, identifier: identifier, extras: extras)
                 else { continue }
-                return Host(menu: menu, indicator: indicator, children: children, pid: pid)
+                let candidate = Host(menu: menu, indicator: indicator, children: children, pid: pid)
+                if live.contains(indicator) { return candidate }
+                if fallback == nil { fallback = candidate }
+                break
+            }
+            guard allowNoIndicator, fallback == nil, let extras,
+                let menu = MenuBar(frame: frame, statusArea: extras),
+                children.contains(where: {
+                    $0.string(kAXRoleAttribute) == kAXGroupRole && $0.frame?.intersects(extras) == true
+                })
+            else { continue }
+            if plain == nil || children.contains(where: { live.contains($0) }) {
+                plain = Host(menu: menu, indicator: nil, children: children, pid: pid)
             }
         }
-        return nil
+        return fallback ?? plain
     }
 
     fileprivate static func rect(position: AnyObject, size: AnyObject) -> CGRect? {
