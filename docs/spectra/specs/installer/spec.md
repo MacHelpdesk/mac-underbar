@@ -63,7 +63,7 @@ macOS can run an app that carries the attribute `com.apple.quarantine` from a te
 ---
 ### Requirement: The installer names an open panel as the reason
 
-macOS refuses to quit Underbar while one of its panels is open. When the old version has not quit six seconds after it was asked to, the installer SHALL stop and leave the installed version as it was. Its message SHALL say to close 「排列圖示」 or another open panel, and to install again.
+macOS does not end Underbar while a modal sheet such as 「排列圖示」 is open. When Underbar has not quit six seconds after it was asked to, the installer SHALL stop and leave the installed version as it was. Its message SHALL say to close 「排列圖示」 or another open panel, to quit Underbar, and to install again.
 
 #### Scenario: a panel of the old version is open
 
@@ -74,4 +74,4 @@ macOS refuses to quit Underbar while one of its panels is open. When the old ver
 
 - **GIVEN** build 5 is installed and does not quit
 - **WHEN** the installer runs
-- **THEN** build 5 is still installed, and the message contains `「排列圖示」`, `關閉面板` and `重新安裝`
+- **THEN** build 5 is still installed, and the message contains `「排列圖示」`, `關閉面板`, `結束 Underbar` and `重新安裝`
