@@ -8,7 +8,7 @@ The installer puts a new version of Underbar into the personal or the shared App
 
 ### Requirement: The installed copy carries no download mark
 
-macOS can run an app that carries the attribute `com.apple.quarantine` from a temporary place instead of the place it was installed in. The installer SHALL remove this attribute from every item of the copy it installs. It SHALL do so after the copy has passed the signature check and before it asks the old version to quit. It SHALL NOT remove the attribute from the downloaded files, and SHALL NOT remove any other attribute. When an item carries the attribute and it cannot be removed, the installer SHALL stop, and the installed version SHALL stay as it was. An item that does not carry the attribute SHALL NOT stop the installation, even when the item is read-only.
+macOS can run an app that carries the attribute `com.apple.quarantine` from a temporary place instead of the place it was installed in. The installer SHALL remove this attribute from every item of the copy it installs. It SHALL do so after the copy has passed the signature check and before it asks the old version to quit. It SHALL NOT remove the attribute from the downloaded files, and SHALL NOT remove any other attribute. When an item carries the attribute and it cannot be removed, the installer SHALL stop, and the installed version SHALL stay as it was. An item that can be read and does not carry the attribute SHALL NOT make this removal fail, even when the item is read-only.
 
 #### Scenario: the installer was downloaded with a browser
 
@@ -51,7 +51,7 @@ macOS can run an app that carries the attribute `com.apple.quarantine` from a te
 
 #### Scenario: a read-only item carries no mark
 
-- **WHEN** the copy contains a read-only item without the mark
+- **WHEN** the copy contains a read-only file without the mark
 - **THEN** the installation goes on
 
 ##### Example: a read-only file without the mark
