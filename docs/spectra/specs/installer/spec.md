@@ -8,7 +8,7 @@ The installer puts a new version of Underbar into the personal or the shared App
 
 ### Requirement: The installed copy carries no download mark
 
-macOS runs an app that carries the attribute `com.apple.quarantine` from a temporary place instead of the place it was installed in. The installer SHALL remove this attribute from every item of the copy it installs. It SHALL do so after the copy has passed the signature check and before it asks the old version to quit. It SHALL NOT remove the attribute from the downloaded files, and SHALL NOT remove any other attribute. When the attribute cannot be removed from an item, the installer SHALL stop, and the installed version SHALL stay as it was.
+macOS can run an app that carries the attribute `com.apple.quarantine` from a temporary place instead of the place it was installed in. The installer SHALL remove this attribute from every item of the copy it installs. It SHALL do so after the copy has passed the signature check and before it asks the old version to quit. It SHALL NOT remove the attribute from the downloaded files, and SHALL NOT remove any other attribute. When an item carries the attribute and it cannot be removed, the installer SHALL stop, and the installed version SHALL stay as it was. An item that does not carry the attribute SHALL NOT stop the installation, even when the item is read-only.
 
 #### Scenario: the installer was downloaded with a browser
 
@@ -48,6 +48,17 @@ macOS runs an app that carries the attribute `com.apple.quarantine` from a tempo
 - **GIVEN** build 5 is installed, and a file in the app of the installer carries the mark and is read-only
 - **WHEN** the installer runs
 - **THEN** it reports that it could not write, the old version was not asked to quit, and build 5 is still installed
+
+#### Scenario: a read-only item carries no mark
+
+- **WHEN** the copy contains a read-only item without the mark
+- **THEN** the installation goes on
+
+##### Example: a read-only file without the mark
+
+- **GIVEN** build 5 is installed, and the app in the installer has build 6, carries no mark and contains a read-only file
+- **WHEN** the installer runs
+- **THEN** build 6 is installed and started, and the file is still read-only
 
 ---
 ### Requirement: The installer names an open panel as the reason
