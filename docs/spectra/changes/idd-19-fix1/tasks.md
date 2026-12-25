@@ -11,5 +11,5 @@
 
 ## 3. Checks
 
-- [ ] 3.1 [after: 2.1, 2.2] All tests pass and the app and its installer build; verification: `swift test`, `scripts/build-app.sh` and `scripts/build-installer.sh` exit 0.
-- [ ] 3.2 [after: 3.1] On macOS 27.4 the clicks measured before still work, and two quick clicks on an open list leave it closed or followed; verification: readings of the menu bar's state while the test build runs, and the result in the README.
+- [x] 3.1 [after: 2.1, 2.2] All tests pass and the app and its installer build; verification: `swift test`, `scripts/build-app.sh` and `scripts/build-installer.sh` exit 0.
+- [x] 3.2 [after: 3.1] On macOS 27.4 the clicks measured before still work, and two quick clicks on an open list leave it closed or followed; verification: readings of the menu bar's state while the test build runs, and the result in the README.
