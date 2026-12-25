@@ -99,6 +99,7 @@ struct LayoutTests {
         }
     }
 
+    // spectra-scenario: native-menu-list / an item of the expanded list is used / the menu of an item closes
     @Test func nativeStaysUntilFinished() {
         var session = NativeSession(menu: expanded)
         let point = CGPoint(x: 420, y: 16)
@@ -109,16 +110,6 @@ struct LayoutTests {
         #expect(session.shouldCollapse(at: 12, pointer: point, isTracking: true) == false)
         #expect(session.shouldCollapse(at: 20, pointer: point, isTracking: false) == false)
         #expect(session.shouldCollapse(at: 20.4, pointer: point, isTracking: false) == true)
-    }
-
-    @Test func nativeClosesAfterLeavingOnly() {
-        var session = NativeSession(menu: expanded)
-        session.didClick(at: arrow.center)
-        #expect(session.shouldCollapse(at: 0, pointer: arrow.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 1, pointer: screen.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 1.2, pointer: arrow.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 2, pointer: screen.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 2.5, pointer: screen.center, isTracking: false) == true)
     }
 
     @Test func menuWindows() {

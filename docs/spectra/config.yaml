@@ -1,0 +1,28 @@
+schema: spec-driven
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+context: |
+  This repository is public. Artifacts never contain anybody's environment: no
+  addresses, Wi-Fi names, serial numbers, UUIDs, account names, local paths, or
+  positions and names of somebody's displays. Use invented values in Examples.
+  When a plan or a note from outside the repository is the source, leave out
+  whatever is personal in it.
+  State only behaviour that was measured, with the macOS version, and say what
+  was not measured.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours

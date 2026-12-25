@@ -59,8 +59,6 @@ struct MenuBar: Equatable, Sendable {
     }
 }
 
-enum PanelSide: Sendable { case bottom, left }
-
 struct RowLayout: Equatable, Sendable {
     static let inset: CGFloat = 6
     static let height: CGFloat = 44
@@ -73,21 +71,19 @@ struct RowLayout: Equatable, Sendable {
     let rows: Int
     let columns: Int
 
-    let side: PanelSide
     let badgeWidth: CGFloat
     let notice: String?
 
     init(
-        menu: MenuBar, screen: CGRect, pointer: CGPoint, count: Int, spacing: Int = 8, side: PanelSide = .bottom,
-        notice: String? = nil
+        menu: MenuBar, screen: CGRect, pointer: CGPoint, count: Int, spacing: Int = 8, notice: String? = nil
     ) {
-        self.side = side
-        let left = side == .left && !menu.indicator.isNull
         self.notice = notice
-        badgeWidth = notice != nil ? 245 : (count == 0 ? 150 : 66)
+        badgeWidth = notice == nil ? 66 : 245
+        // 提示要使用者去點雙箭頭，所以靠齊雙箭頭，不跟著游標。
+        let atIndicator = notice != nil && !menu.indicator.isNull
         let controls = 2 * Self.inset + Self.controls + badgeWidth
-        let right =
-            left ? min(screen.maxX - 8, max(menu.indicator.maxX + 6, screen.minX + controls + 56)) : screen.maxX - 8
+        let edge = screen.maxX - 8
+        let right = atIndicator ? min(edge, max(menu.indicator.maxX + 6, screen.minX + 8 + controls)) : edge
         let available = max(1, right - screen.minX - 8 - controls)
         slot = 28 + CGFloat(IconSpacing.clamped(spacing))
         // 下排優先換行，整組靠近游標。只有整個螢幕都容納不下時才要水平捲動。
@@ -95,11 +91,12 @@ struct RowLayout: Equatable, Sendable {
         let fitDown = max(1, Int((screen.maxY - menu.frame.maxY - Self.gap - 8) / Self.height))
         let n = max(0, count)
         let minimumRows = n == 0 ? 1 : 1 + (n - 1) / fitAcross
-        rows = side == .bottom ? min(minimumRows, fitDown) : 1
+        rows = min(minimumRows, fitDown)
         columns = n == 0 ? 0 : 1 + (n - 1) / rows
         contentWidth = CGFloat(columns) * slot
         let width = min(available, contentWidth) + controls
-        let x = left ? right - width : max(screen.minX + 8, min(round(pointer.x - width / 2), right - width))
+        let x =
+            atIndicator ? right - width : max(screen.minX + 8, min(round(pointer.x - width / 2), right - width))
         frame = CGRect(x: x, y: menu.frame.maxY + Self.gap, width: width, height: Self.height * CGFloat(rows))
     }
 
@@ -119,6 +116,39 @@ struct RowLayout: Equatable, Sendable {
                     x: frame.minX, y: menu.frame.minY, width: frame.width,
                     height: menu.frame.height + Self.gap)
             ).contains(point)
+    }
+}
+
+/// 按下雙箭頭之後，等 macOS 展開清單。macOS 在放開滑鼠鍵後才展開。
+struct NativeClick {
+    enum Step: Equatable {
+        case wait, stop
+        case watch(MenuBar)
+    }
+
+    private let point: CGPoint
+    private var onIndicator = false
+    private var deadline: TimeInterval?
+
+    init(at point: CGPoint) { self.point = point }
+
+    /// 沒有讀到選單列，或讀到的選單列缺少雙箭頭，都視為尚未展開。
+    mutating func next(_ menu: MenuBar?, isPressed: Bool, at time: TimeInterval) -> Step {
+        if let menu, !menu.indicator.isNull {
+            guard menu.isOverIndicator(point) else { return .stop }
+            onIndicator = true
+            if menu.expanded { return .watch(menu) }
+        }
+        // 確認點在雙箭頭上之後，按著多久都繼續等。還沒確認時一律限時，以免一直讀取。
+        if isPressed, onIndicator {
+            deadline = nil
+            return .wait
+        }
+        guard let deadline else {
+            deadline = time + 0.6
+            return .wait
+        }
+        return time < deadline ? .wait : .stop
     }
 }
 
@@ -150,6 +180,54 @@ struct NativeSession {
             return false
         }
         return time - since >= 0.32
+    }
+}
+
+/// 原生清單從按下到收起的狀態。一次只追蹤一個螢幕的清單，但每次按下都重新等待展開。
+struct NativeList {
+    private(set) var screen: CGRect?
+    private var click: NativeClick?
+    private var session: NativeSession?
+    private var pressedAt: TimeInterval = 0
+
+    var isIdle: Bool { click == nil && session == nil }
+    var isWaiting: Bool { click != nil }
+
+    /// `screen` 是按下的選單列所在的螢幕，不在選單列上就是 nil。
+    /// 改按另一個螢幕時，不再等待或追蹤原本的清單，並回傳那個螢幕，由呼叫端收起。
+    mutating func press(at point: CGPoint, on screen: CGRect?, at time: TimeInterval) -> CGRect? {
+        pressedAt = time
+        session?.didClick(at: point)
+        guard let screen else { return nil }
+        let previous = !isIdle && self.screen != screen ? self.screen : nil
+        if previous != nil { session = nil }
+        self.screen = screen
+        click = NativeClick(at: point)
+        return previous
+    }
+
+    /// `time` 是開始讀取的時間。回傳 true 表示該收起清單。
+    mutating func next(
+        _ menu: MenuBar?, pointer: CGPoint, isPressed: Bool, isTracking: Bool, at time: TimeInterval
+    ) -> Bool {
+        // 按下之前就開始的讀取，看不到這次按下的結果。
+        guard time >= pressedAt else { return false }
+        switch click?.next(menu, isPressed: isPressed, at: time) {
+        case .watch(let menu):
+            click = nil
+            session = NativeSession(menu: menu)
+        case .stop: click = nil
+        case .wait, nil: break
+        }
+        guard menu?.expanded == true else {
+            session = nil
+            return false
+        }
+        guard session?.shouldCollapse(at: time, pointer: pointer, isTracking: isTracking) == true else {
+            return false
+        }
+        session = nil
+        return true
     }
 }
 

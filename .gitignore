@@ -8,3 +8,6 @@ DerivedData/
 *.tmp
 spacing.plist
 arrangement.plist
+
+# Spectra app data
+.spectra/

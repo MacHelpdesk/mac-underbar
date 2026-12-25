@@ -53,16 +53,14 @@ actor MenuAccess {
     private var targets: [UUID: [Target]] = [:]
 
     func read(
-        on screen: CGRect, pointer: CGPoint? = nil, arrangement: RowArrangement = RowArrangement(),
-        side: PanelSide = .bottom
+        on screen: CGRect, pointer: CGPoint? = nil, arrangement: RowArrangement = RowArrangement()
     ) -> BarSnapshot? {
         guard let host = host(on: screen, allowNoIndicator: true) else { return nil }
         guard !host.menu.expanded, let pointer, host.menu.isOverStatusItems(pointer) else {
             return BarSnapshot(menu: host.menu, items: [])
         }
         let items = collectInventory(local: host, on: screen)
-        let groups = arrangement.partition(items)
-        return BarSnapshot(menu: host.menu, items: side == .bottom ? groups.bottom : groups.left)
+        return BarSnapshot(menu: host.menu, items: arrangement.partition(items).bottom)
     }
 
     /// 設定視窗使用獨立的 MenuAccess，不清除使用中面板的點按目標。

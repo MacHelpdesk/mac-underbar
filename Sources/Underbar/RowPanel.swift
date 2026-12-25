@@ -8,7 +8,6 @@ final class RowPanel: NSPanel {
     private let strip = NSView()
     private let settings = NSButton()
     private let countLabel = NSTextField(labelWithString: "")
-    private(set) var side: PanelSide = .bottom
     private let divider = NSBox()
     var openSettings: (() -> Void)?
     var detail: ((StatusItem) async -> String?)?
@@ -85,12 +84,10 @@ final class RowPanel: NSPanel {
 
     func populate(items: [StatusItem], layout: RowLayout, onPress: @escaping (StatusItem) -> Void) {
         let height = layout.frame.height
-        side = layout.side
-        let area = side == .left ? String(localized: "左側") : String(localized: "下排")
-        let label = layout.notice ?? (items.isEmpty ? String(localized: "左側沒有其他圖示") : "\(area) \(items.count)")
+        let label = layout.notice ?? String(localized: "下排 \(items.count)")
         countLabel.stringValue = label
         countLabel.setAccessibilityLabel(label)
-        countLabel.toolTip = String(localized: "按住 Option 點雙箭頭，可查看 macOS 原始清單。")
+        countLabel.toolTip = String(localized: "點雙箭頭，可查看 macOS 原始清單。")
         let labelHeight = countLabel.fittingSize.height
         countLabel.frame = CGRect(
             x: RowLayout.inset, y: (height - labelHeight) / 2, width: layout.badgeWidth, height: labelHeight)
