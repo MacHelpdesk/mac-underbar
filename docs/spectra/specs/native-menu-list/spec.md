@@ -52,7 +52,9 @@ code:
 ---
 ### Requirement: The expanded list is closed after use
 
-After a press on the double arrow, Underbar SHALL read the menu bar until the list is expanded. It SHALL keep reading while the mouse button is down, and for 0.6 seconds after the first reading that finds the button released. A reading that fails counts as not expanded. When the press was not on the arrow of that menu bar, it SHALL stop at the first reading that succeeds. Once the list is expanded, Underbar SHALL close it when no menu is open and the pointer has been outside the menu bar for at least 0.32 seconds, or when an item was used and its menu has been closed for as long.
+After every press of the left mouse button in the menu bar, Underbar SHALL read that menu bar until the list is expanded, also while the list of an earlier press is still being watched and while Underbar is opening the menu of another app. Once a reading has found the press on the arrow, Underbar SHALL keep reading while the button is down and for 0.6 seconds after the first reading that finds it released. As long as no reading has found that, it SHALL stop 0.6 seconds after the first reading. A reading that fails or that finds no arrow counts as not expanded. A reading that began before the latest press SHALL NOT be used. When a reading finds the arrow and the press was not on it, Underbar SHALL stop waiting. When the press is on another display than the list being watched or waited for, Underbar SHALL close that list if it is expanded.
+
+Once the list is expanded, Underbar SHALL close it when no menu is open and the pointer has been outside the menu bar for at least 0.32 seconds, or when an item was used and no menu has been open for as long. A press on the arrow is not the use of an item. A reading that fails or finds the list collapsed ends the watching.
 
 #### Scenario: the button is held longer than a tap
 
@@ -62,7 +64,7 @@ After a press on the double arrow, Underbar SHALL read the menu bar until the li
 ##### Example: a long press is followed until the list expands
 
 - **GIVEN** a press on the centre of the arrow
-- **WHEN** the readings are collapsed with the button down at 0.13 s and 0.43 s, collapsed with the button up at 0.47 s, and expanded at 0.55 s
+- **WHEN** the readings are collapsed with the button down at 0.13 s and 0.80 s, collapsed with the button up at 0.84 s, and expanded at 0.92 s
 - **THEN** the first three say to wait and the last says to watch the list
 
 ##### Example: a press that expands nothing ends
@@ -77,6 +79,52 @@ After a press on the double arrow, Underbar SHALL read the menu bar until the li
 - **WHEN** the first reading arrives, collapsed or expanded, with the button down
 - **THEN** it says to stop
 
+#### Scenario: the menu bar cannot be read completely
+
+- **WHEN** a reading after a press fails or finds no arrow
+- **THEN** Underbar reads again for a limited time
+
+##### Example: one reading without the arrow does not end the wait
+
+- **GIVEN** a press on the centre of the arrow
+- **WHEN** the readings find no arrow with the button down at 0.13 s, the list collapsed with the button up at 0.20 s, and the list expanded at 0.30 s
+- **THEN** the first two say to wait and the last says to watch the list
+
+##### Example: a menu bar that stays unreadable is given up
+
+- **GIVEN** a press in the menu bar and the button held down
+- **WHEN** the readings at 0.13 s, 0.70 s and 0.74 s all fail, or all find no arrow
+- **THEN** the first two say to wait and the last says to stop
+
+#### Scenario: another press while a list is open
+
+- **WHEN** the user presses the arrow again before Underbar has noticed that the list closed
+- **THEN** the list that expands after that press is watched and closed after use
+
+##### Example: two quick clicks on an open list
+
+- **GIVEN** an expanded list that is being watched
+- **WHEN** the arrow is pressed at 1.00 s and 1.20 s, the readings begun at 1.25 s and 1.35 s find the list collapsed and then expanded, and the pointer is outside the menu bar in the readings begun at 1.50 s and 1.90 s
+- **THEN** the list is still followed after each of the first three readings, and the last one says to close it
+
+##### Example: a click on the arrow of another display
+
+- **GIVEN** an expanded list that is being watched on one display
+- **WHEN** the arrow of a second display is pressed at 1.00 s and a reading begun at 1.10 s finds the list of the second display expanded
+- **THEN** the press says to close the list of the first display, and the list of the second display is watched
+
+##### Example: a click on another display before the first list expands
+
+- **GIVEN** a press on the arrow of one display at 1.00 s, with no reading yet
+- **WHEN** the arrow of a second display is pressed at 1.10 s
+- **THEN** the press says to close the list of the first display, and the wait is for the second display
+
+##### Example: a reading from before the press
+
+- **GIVEN** an expanded list that is being watched
+- **WHEN** the arrow is pressed at 1.00 s and a reading begun at 0.95 s arrives after it with the list expanded and the button up
+- **THEN** the reading is not used and the press is still waiting
+
 #### Scenario: the pointer leaves the expanded list
 
 - **WHEN** the pointer leaves the menu bar and no menu is open
@@ -84,30 +132,43 @@ After a press on the double arrow, Underbar SHALL read the menu bar until the li
 
 ##### Example: leaving closes and returning keeps the list
 
-- **GIVEN** an expanded list opened by a click on the arrow
-- **WHEN** the pointer is outside at 1.0 s, back on the arrow at 1.2 s, and outside again at 2.0 s and 2.5 s
-- **THEN** the list is kept at the first three readings and closed at 2.5 s
+- **GIVEN** an expanded list and a click on the arrow
+- **WHEN** the pointer is on the arrow at 0 s, outside at 1.0 s, back on the arrow at 1.2 s, and outside again at 2.0 s and 2.5 s
+- **THEN** the list is kept at the first four readings and closed at 2.5 s
+
+#### Scenario: the user closes the expanded list
+
+- **WHEN** the user clicks the arrow of an expanded list
+- **THEN** Underbar stops following it, so that the bottom row can open again
+
+##### Example: a closed list is no longer followed
+
+- **GIVEN** an expanded list that is being watched
+- **WHEN** a reading finds the list collapsed, or fails
+- **THEN** nothing is closed and the list is no longer followed
+
+#### Scenario: an item of the expanded list is used
+
+- **WHEN** the user clicks an item of the expanded list and its menu closes
+- **THEN** the list is closed
+
+##### Example: the menu of an item closes
+
+- **GIVEN** an expanded list with the pointer on one of its items since 0 s
+- **WHEN** the item is clicked after the reading at 10 s, no menu is open at 11 s, its menu is open at 12 s, and no menu is open at 20 s and 20.4 s
+- **THEN** the list is kept until 20 s and closed at 20.4 s
 
 
 <!-- @trace
-source: idd-19-native-left
+source: idd-19-fix1
 updated: 2026-12-25
 code:
   - CHANGELOG.md
   - README.md
-  - Resources/Info.plist
-  - Sources/Underbar/ArrangementEditor.swift
   - Sources/Underbar/BarController.swift
-  - Sources/Underbar/IndicatorClick.swift
   - Sources/Underbar/Layout.swift
-  - Sources/Underbar/MenuAccess.swift
-  - Sources/Underbar/RowPanel.swift
-  - Sources/Underbar/Underbar.swift
-  - Sources/Underbar/Welcome.swift
-  - Tests/UnderbarTests/ExclusiveRowsTests.swift
   - Tests/UnderbarTests/LayoutTests.swift
   - Tests/UnderbarTests/NativeListTests.swift
-  - docs/underbar.png
 -->
 
 ---
@@ -128,27 +189,18 @@ Underbar's panel SHALL show either the items of the bottom row with their number
 
 ##### Example: the message below the arrow
 
-- **GIVEN** screens of 1080 by 900 points at the origins (0, 0), (-1080, -1400) and (1728, -1435), with the arrow 350 points and, on the first screen, also 20 points from the left edge
+- **GIVEN** screens of 1080 by 900 points at the origins (0, 0), (-1200, -900) and (1500, -600), with the arrow 350 points and, on the first screen, also 20 points from the left edge
 - **WHEN** the message is laid out
 - **THEN** its frame is within the screen each time, 4 points below the menu bar, and ends 6 points past the arrow in the 350-point cases
 
 <!-- @trace
-source: idd-19-native-left
+source: idd-19-fix1
 updated: 2026-12-25
 code:
   - CHANGELOG.md
   - README.md
-  - Resources/Info.plist
-  - Sources/Underbar/ArrangementEditor.swift
   - Sources/Underbar/BarController.swift
-  - Sources/Underbar/IndicatorClick.swift
   - Sources/Underbar/Layout.swift
-  - Sources/Underbar/MenuAccess.swift
-  - Sources/Underbar/RowPanel.swift
-  - Sources/Underbar/Underbar.swift
-  - Sources/Underbar/Welcome.swift
-  - Tests/UnderbarTests/ExclusiveRowsTests.swift
   - Tests/UnderbarTests/LayoutTests.swift
   - Tests/UnderbarTests/NativeListTests.swift
-  - docs/underbar.png
 -->
