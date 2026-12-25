@@ -12,7 +12,7 @@ enum InstallError: LocalizedError {
         case .duplicate: "個人與共用的「應用程式」資料夾都有 Underbar。請先選擇要保留的那份，再重新安裝。"
         case .differentLocation: "另一個位置的 Underbar 正在執行。請先結束它，再重新安裝。"
         case .newer: "這台 Mac 已安裝較新的 Underbar，已保留原版本。"
-        case .busy: "舊版 Underbar 尚未結束。若「排列圖示」或其他對話面板還開著，請先關閉面板，再重新安裝。"
+        case .busy: "Underbar 尚未結束。若「排列圖示」或其他對話面板還開著，請先關閉面板。結束 Underbar 後，再重新安裝。"
         case .cannotWrite: "無法寫入「應用程式」資料夾。請確認權限和可用空間後再試一次。"
         case .changed: "安裝期間檔案已變更。請確認原本的 Underbar 仍在原位，再試一次。"
         case .launch: "無法啟動新版，已取消安裝。若原本有安裝 Underbar，已保留舊版。"
@@ -37,8 +37,10 @@ private struct DirectoryID: Equatable {
     }
 }
 
-/// 瀏覽器下載的檔案帶有這個標記。macOS 會改從暫時的唯讀位置執行帶有標記的 App，新版就不會從安裝位置啟動。
+/// 瀏覽器下載的檔案帶有這個標記。macOS 可能改從暫時的唯讀位置執行帶有標記的 App，新版就不會從安裝位置啟動。
 private enum DownloadMark {
+    private static let name = "com.apple.quarantine"
+
     static func remove(from app: URL) throws {
         var complete = true
         let items = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil) { _, _ in
@@ -52,7 +54,9 @@ private enum DownloadMark {
     }
 
     private static func clear(_ item: URL) throws {
-        guard removexattr(item.path, "com.apple.quarantine", XATTR_NOFOLLOW) == 0 || errno == ENOATTR
+        if removexattr(item.path, name, XATTR_NOFOLLOW) == 0 { return }
+        // 唯讀的項目即使沒有標記，移除時也會回報權限不足。確定沒有標記才繼續。
+        guard getxattr(item.path, name, nil, 0, 0, XATTR_NOFOLLOW) == -1, errno == ENOATTR
         else { throw InstallError.cannotWrite }
     }
 }

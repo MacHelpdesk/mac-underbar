@@ -304,6 +304,22 @@ struct InstallationTests {
         }
     }
 
+    // spectra-scenario: installer / a read-only item carries no mark / a read-only file without the mark
+    @Test func installsAReadOnlyFileThatHasNoDownloadMark() async throws {
+        try await fixture { f in
+            let target = f.personal.appending(path: "Underbar.app")
+            try f.create(target, build: 5)
+            let file = f.payload.appending(path: "data")
+            try Data([4]).write(to: file)
+            try f.files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+            #expect(try await f.run() == .updated)
+            #expect(try f.read(target) == 6)
+            #expect(f.launched == [6])
+            let mode = try f.files.attributesOfItem(atPath: target.appending(path: "data").path)[.posixPermissions]
+            #expect(mode as? Int == 0o444)
+        }
+    }
+
     // spectra-scenario: installer / a panel of the old version is open / the message about an open panel
     @Test func namesAnOpenPanelWhenTheOldVersionDoesNotQuit() async throws {
         try await fixture { f in
@@ -312,7 +328,7 @@ struct InstallationTests {
             f.refuseStop = true
             let error = await #expect(throws: InstallError.self) { try await f.run() }
             let message = try #require(error?.errorDescription)
-            for part in ["「排列圖示」", "關閉面板", "重新安裝"] { #expect(message.contains(part)) }
+            for part in ["「排列圖示」", "關閉面板", "結束 Underbar", "重新安裝"] { #expect(message.contains(part)) }
             #expect(f.launched.isEmpty)
             #expect(try f.read(target) == 5)
         }
