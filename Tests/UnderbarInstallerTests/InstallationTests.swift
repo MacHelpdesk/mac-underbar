@@ -35,6 +35,8 @@ struct InstallationTests {
         var rejectStage = false
         var failLaunch = false
         var duringStop: (() throws -> Void)?
+        var duringCheck: ((URL) -> Void)?
+        var duringLaunch: ((URL) -> Void)?
 
         init() throws {
             root = files.temporaryDirectory.appending(path: UUID().uuidString)
@@ -60,9 +62,9 @@ struct InstallationTests {
             try await Installation(
                 payload: payload, personal: personal, shared: shared,
                 verifiedBuild: { url in
-                    if self.rejectStage && url.deletingLastPathComponent().lastPathComponent.hasPrefix(".underbar-")
-                    {
-                        throw InstallError.invalidApp
+                    if url.deletingLastPathComponent().lastPathComponent.hasPrefix(".underbar-") {
+                        self.duringCheck?(url)
+                        if self.rejectStage { throw InstallError.invalidApp }
                     }
                     return try self.read(url)
                 },
@@ -75,10 +77,41 @@ struct InstallationTests {
                 launch: { url in
                     let version = try self.read(url)
                     self.launched.append(version)
+                    self.duringLaunch?(url)
                     if self.failLaunch && version == 6 { throw InstallError.launch }
                 }
             ).run()
         }
+    }
+
+    /// 瀏覽器下載並解壓縮後，每個檔案和資料夾都會有的標記。
+    private static let mark = "com.apple.quarantine"
+    private static let other = "org.example.note"
+    private static let marked = ["", "Contents", "Contents/data"]
+
+    private static func set(_ name: String, on url: URL) throws {
+        let value = Array("0083;00000000;Browser;".utf8)
+        guard setxattr(url.path, name, value, value.count, 0, XATTR_NOFOLLOW) == 0
+        else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    private static func has(_ name: String, _ url: URL) -> Bool {
+        getxattr(url.path, name, nil, 0, 0, XATTR_NOFOLLOW) >= 0
+    }
+
+    private static func markedItems(in app: URL) -> [String] {
+        marked.filter { has(mark, $0.isEmpty ? app : app.appending(path: $0)) }
+    }
+
+    /// 在安裝程式裡的 App 放進一個資料夾與檔案，全部加上下載標記。
+    private func markDownload(_ f: Fixture) throws {
+        try f.files.createDirectory(at: f.payload.appending(path: "Contents"), withIntermediateDirectories: false)
+        try Data([4]).write(to: f.payload.appending(path: "Contents/data"))
+        for item in Self.marked {
+            try Self.set(Self.mark, on: item.isEmpty ? f.payload : f.payload.appending(path: item))
+        }
+        try Self.set(Self.other, on: f.payload.appending(path: "Contents/data"))
+        #expect(Self.markedItems(in: f.payload) == Self.marked)
     }
 
     private func fixture(_ test: (Fixture) async throws -> Void) async throws {
@@ -217,6 +250,87 @@ struct InstallationTests {
             await #expect(throws: InstallError.self) { try await f.run() }
             #expect(!f.files.fileExists(atPath: f.personal.appending(path: "Underbar.app").path))
             #expect(f.launched == [6])
+        }
+    }
+
+    // spectra-scenario: installer / the installer was downloaded with a browser / a marked download is installed without the mark
+    // spectra-scenario: installer / the installer was downloaded with a browser / a first installation from a marked download
+    @Test(arguments: [false, true])
+    func installsWithoutTheDownloadMark(update: Bool) async throws {
+        try await fixture { f in
+            try markDownload(f)
+            let target = f.personal.appending(path: "Underbar.app")
+            if update { try f.create(target, build: 5) }
+            f.wasRunning = update
+            var atLaunch: [String]?
+            f.duringLaunch = { atLaunch = Self.markedItems(in: $0) }
+            let result = try await f.run()
+            #expect(result == (update ? .updated : .installed))
+            #expect(atLaunch == [])
+            #expect(try f.read(target) == 6)
+            #expect(Self.has(Self.other, target.appending(path: "Contents/data")))
+            #expect(Self.markedItems(in: f.payload) == Self.marked)
+        }
+    }
+
+    // spectra-scenario: installer / the copy does not pass the signature check / the mark stays until the signature is checked
+    @Test func keepsTheDownloadMarkUntilTheSignatureIsChecked() async throws {
+        try await fixture { f in
+            try markDownload(f)
+            let target = f.personal.appending(path: "Underbar.app")
+            try f.create(target, build: 5)
+            f.rejectStage = true
+            var atCheck: [String]?
+            f.duringCheck = { atCheck = Self.markedItems(in: $0) }
+            await #expect(throws: InstallError.self) { try await f.run() }
+            #expect(atCheck == Self.marked)
+            #expect(f.stopped.isEmpty && f.launched.isEmpty)
+            #expect(try f.read(target) == 5)
+        }
+    }
+
+    // spectra-scenario: installer / a mark cannot be removed / a file that cannot be changed
+    @Test func stopsWhenTheDownloadMarkCannotBeRemoved() async throws {
+        try await fixture { f in
+            try markDownload(f)
+            let target = f.personal.appending(path: "Underbar.app")
+            try f.create(target, build: 5)
+            try f.files.setAttributes(
+                [.posixPermissions: 0o444], ofItemAtPath: f.payload.appending(path: "Contents/data").path)
+            let error = await #expect(throws: InstallError.self) { try await f.run() }
+            #expect(error?.errorDescription == InstallError.cannotWrite.errorDescription)
+            #expect(f.stopped.isEmpty && f.launched.isEmpty)
+            #expect(try f.read(target) == 5)
+        }
+    }
+
+    // spectra-scenario: installer / a read-only item carries no mark / a read-only file without the mark
+    @Test func installsAReadOnlyFileThatHasNoDownloadMark() async throws {
+        try await fixture { f in
+            let target = f.personal.appending(path: "Underbar.app")
+            try f.create(target, build: 5)
+            let file = f.payload.appending(path: "data")
+            try Data([4]).write(to: file)
+            try f.files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+            #expect(try await f.run() == .updated)
+            #expect(try f.read(target) == 6)
+            #expect(f.launched == [6])
+            let mode = try f.files.attributesOfItem(atPath: target.appending(path: "data").path)[.posixPermissions]
+            #expect(mode as? Int == 0o444)
+        }
+    }
+
+    // spectra-scenario: installer / a panel of the old version is open / the message about an open panel
+    @Test func namesAnOpenPanelWhenTheOldVersionDoesNotQuit() async throws {
+        try await fixture { f in
+            let target = f.personal.appending(path: "Underbar.app")
+            try f.create(target, build: 5)
+            f.refuseStop = true
+            let error = await #expect(throws: InstallError.self) { try await f.run() }
+            let message = try #require(error?.errorDescription)
+            for part in ["「排列圖示」", "關閉面板", "結束 Underbar", "重新安裝"] { #expect(message.contains(part)) }
+            #expect(f.launched.isEmpty)
+            #expect(try f.read(target) == 5)
         }
     }
 

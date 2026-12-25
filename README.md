@@ -2,7 +2,7 @@
 
 游標停在 Mac 選單列右上角，下排就會列出這個螢幕的狀態列沒有顯示的按鈕。其他螢幕已經看得到的按鈕，在這裡仍然找得到。可以一次框選多個圖示，自訂下排的內容與順序。
 
-**[下載「安裝 Underbar」0.5.0](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.5.0/Underbar-0.5.0.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.5.0/Underbar-0.5.0.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
+**[下載「安裝 Underbar」0.5.1](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.5.1/Underbar-0.5.1.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.5.1/Underbar-0.5.1.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
 
 <img src="docs/underbar.png" alt="Underbar 設定視窗，可排列圖示、調整停留時間與兩排間距" width="444">
 
@@ -12,11 +12,11 @@ Underbar 平常在背景執行，不占選單列的位置，也不需要螢幕�
 
 需要配備 Apple 晶片、執行 macOS 27 或以上版本的 Mac。
 
-1. 解壓縮 `Underbar-0.5.0.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
+1. 解壓縮 `Underbar-0.5.1.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
 2. 若出現提示，按「開啟輔助使用設定…」，在「系統設定」→「隱私權與安全性」→「輔助使用」中允許 Underbar。無須開啟螢幕錄製。
 3. 將游標移到選單列右上角。若所有圖示都已顯示在上排，就不會出現下排。再開啟一次 Underbar，按「排列圖示…」可預先指定圖示收起後的位置。
 
-**已經裝過正式版**就直接開啟安裝程式。它會在個人或共用「應用程式」資料夾找到 `Underbar.app`，正常結束舊版、在原位置取代並開啟新版，保留原有設定。若新版無法啟動，會嘗試換回舊版。首次安裝會放在個人「應用程式」資料夾。安裝完成後可刪除下載的安裝程式。
+**已經裝過正式版**就直接開啟安裝程式。它會在個人或共用「應用程式」資料夾找到 `Underbar.app`，正常結束舊版、在原位置取代並開啟新版，保留原有設定。若新版無法啟動，會嘗試換回舊版。更新前請先關閉「排列圖示」或其他對話面板，面板開著時舊版無法結束。首次安裝會放在個人「應用程式」資料夾。安裝完成後可刪除下載的安裝程式。
 
 若兩個資料夾都有 Underbar、同名檔案的簽章不符、已安裝較新版本或沒有寫入權限，安裝程式會停止，不會另裝一份。若使用過本機臨時簽章版，請先結束它，將舊版另行備份並移出安裝位置，再開啟安裝程式。若 macOS 仍記著舊版的授權，請在「輔助使用」中重新加入新版 Underbar。
 
@@ -113,10 +113,16 @@ open .build/Underbar.app
 - `scripts/release.sh --sign-only` 執行測試、編譯與正式簽章，不會上傳。
 - 設定環境變數 `NOTARY_PROFILE` 後執行 `scripts/release.sh --notarize`。腳本先送 Underbar 公證並附上票證，再將它放入安裝程式，簽署安裝程式後送交第二次公證。最後從 ZIP 重新解壓縮，分別檢查兩者的簽章、票證與 Gatekeeper 結果。
 - 若已送出公證但等待中斷，使用同一個設定檔執行 `scripts/release.sh --resume`，接續已送出的申請並完成剩餘的封裝與公證。
-- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.5.0.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
+- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.5.1.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
+- 發布前，在裝有較舊版本的 Mac 上，用帶有下載標記的安裝程式實際更新一次。已安裝相同版本時，安裝程式只會啟動它，測不到安裝。`curl` 下載或本機建置的檔案沒有這個標記，測不出 macOS 對瀏覽器下載檔的處理。將 `.release/<版本>/` 裡已公證的 ZIP 解壓縮到另一個資料夾，在那裡執行下面的指令加上標記，再從 Finder 按兩下「安裝 Underbar」。確認安裝程式沒有顯示錯誤、新版已從「應用程式」資料夾啟動，設定也沒有改變，並把結果寫進 Release 說明。任何一項不符就不要發布。
+
+  ```bash
+  xattr -wr com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "安裝 Underbar.app"
+  ```
 
 ## 驗證範圍
 
+- 在 macOS 27.4 用 0.5.1 的安裝程式更新個人「應用程式」資料夾中的 0.5.0。內含的新版帶有下載標記，更新後的新版沒有標記，並從「應用程式」資料夾啟動，設定檔未變。這次用公證前的簽章版測試，安裝程式本身沒有下載標記；帶有下載標記的公證版要等公證完成後才能測試，結果會寫在 0.5.1 的 Release 說明。首次安裝與下載標記無法移除的情況以測試資料驗證，對話面板的提示只以測試確認文字。共用資料夾沒有實測。
 - 在 macOS 27.4 的主螢幕實測 0.5.0。用程式送出滑鼠點按，再讀取選單列的狀態。按住約 0.07 秒與 0.42 秒，macOS 都會往左展開。游標離開選單列後，5 次量測都在約 0.4 至 0.7 秒內自動收起。再點一次雙箭頭也會收起。清單開著時，以約 0.2 至 0.4 秒的間隔連點兩下，清單會收起再展開，游標離開後同樣自動收起。下排照常在停留後展開，測試前後的設定檔相同。按住 1 秒以上時 macOS 不會展開，在 0.4.2 用 Option 點按、只走系統原生展開時也一樣。這次沒有重測副螢幕，也沒有在展開的清單中操作 App 選單。
 - 在 macOS 27.4 以獨立測試 App 驗證 0.4.2 的一般按鈕與選單按鈕。確認只送出一次點按、選單開啟期間保留焦點，完成後回到原 App 並恢復背景模式。另用直向螢幕尺寸測試 39 個按鈕自動排成兩行，確認全部可見、可點按且順序不變。第三方 App 的自訂介面仍可能需要從原選單操作。
 - 在 macOS 27.4 用三個螢幕驗證 0.4.1。比對三份清單，確認各螢幕上排與下排的聯集相同、交集為空，面板的實際按鈕數與預覽相符。另以測試 App 驗證系統只提供 App 參照的情形。部分第三方 App 仍可能需要從原圖示操作。
