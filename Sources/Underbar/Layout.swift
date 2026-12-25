@@ -119,7 +119,7 @@ struct RowLayout: Equatable, Sendable {
     }
 }
 
-/// macOS 在放開滑鼠鍵後才展開清單。按著時持續等待，放開後再等一小段時間。
+/// 按下雙箭頭之後，等 macOS 展開清單。macOS 在放開滑鼠鍵後才展開。
 struct NativeClick {
     enum Step: Equatable {
         case wait, stop
@@ -127,25 +127,28 @@ struct NativeClick {
     }
 
     private let point: CGPoint
-    private var releasedAt: TimeInterval?
+    private var onIndicator = false
+    private var deadline: TimeInterval?
 
     init(at point: CGPoint) { self.point = point }
 
-    /// `menu` 為 nil 表示這次沒有讀到選單列，視為尚未展開。
+    /// 沒有讀到選單列，或讀到的選單列缺少雙箭頭，都視為尚未展開。
     mutating func next(_ menu: MenuBar?, isPressed: Bool, at time: TimeInterval) -> Step {
-        if let menu {
+        if let menu, !menu.indicator.isNull {
             guard menu.isOverIndicator(point) else { return .stop }
+            onIndicator = true
             if menu.expanded { return .watch(menu) }
         }
-        guard !isPressed else {
-            releasedAt = nil
+        // 確認點在雙箭頭上之後，按著多久都繼續等。還沒確認時一律限時，以免一直讀取。
+        if isPressed, onIndicator {
+            deadline = nil
             return .wait
         }
-        guard let releasedAt else {
-            releasedAt = time
+        guard let deadline else {
+            deadline = time + 0.6
             return .wait
         }
-        return time - releasedAt >= 0.6 ? .stop : .wait
+        return time < deadline ? .wait : .stop
     }
 }
 
@@ -177,6 +180,54 @@ struct NativeSession {
             return false
         }
         return time - since >= 0.32
+    }
+}
+
+/// 原生清單從按下到收起的狀態。一次只追蹤一個螢幕的清單，但每次按下都重新等待展開。
+struct NativeList {
+    private(set) var screen: CGRect?
+    private var click: NativeClick?
+    private var session: NativeSession?
+    private var pressedAt: TimeInterval = 0
+
+    var isIdle: Bool { click == nil && session == nil }
+    var isWaiting: Bool { click != nil }
+
+    /// `screen` 是按下的選單列所在的螢幕，不在選單列上就是 nil。
+    /// 改按另一個螢幕時，不再等待或追蹤原本的清單，並回傳那個螢幕，由呼叫端收起。
+    mutating func press(at point: CGPoint, on screen: CGRect?, at time: TimeInterval) -> CGRect? {
+        pressedAt = time
+        session?.didClick(at: point)
+        guard let screen else { return nil }
+        let previous = !isIdle && self.screen != screen ? self.screen : nil
+        if previous != nil { session = nil }
+        self.screen = screen
+        click = NativeClick(at: point)
+        return previous
+    }
+
+    /// `time` 是開始讀取的時間。回傳 true 表示該收起清單。
+    mutating func next(
+        _ menu: MenuBar?, pointer: CGPoint, isPressed: Bool, isTracking: Bool, at time: TimeInterval
+    ) -> Bool {
+        // 按下之前就開始的讀取，看不到這次按下的結果。
+        guard time >= pressedAt else { return false }
+        switch click?.next(menu, isPressed: isPressed, at: time) {
+        case .watch(let menu):
+            click = nil
+            session = NativeSession(menu: menu)
+        case .stop: click = nil
+        case .wait, nil: break
+        }
+        guard menu?.expanded == true else {
+            session = nil
+            return false
+        }
+        guard session?.shouldCollapse(at: time, pointer: pointer, isTracking: isTracking) == true else {
+            return false
+        }
+        session = nil
+        return true
     }
 }
 

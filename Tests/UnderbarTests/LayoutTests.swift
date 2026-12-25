@@ -99,6 +99,7 @@ struct LayoutTests {
         }
     }
 
+    // spectra-scenario: native-menu-list / an item of the expanded list is used / the menu of an item closes
     @Test func nativeStaysUntilFinished() {
         var session = NativeSession(menu: expanded)
         let point = CGPoint(x: 420, y: 16)

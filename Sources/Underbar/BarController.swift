@@ -26,10 +26,9 @@ final class BarController {
     private var primaryHeight: CGFloat = 0
     private var hover: HoverSession?
     private var hoverTask: Task<Void, Never>?
-    private var clickTask: Task<Void, Never>?
     private var nativeTask: Task<Void, Never>?
     private var activationTask: Task<Void, Never>?
-    private var native: NativeSession?
+    private var nativeList = NativeList()
     private var blockUntilExit = false
 
     func start() {
@@ -65,11 +64,9 @@ final class BarController {
 
     func reset() {
         dismiss()
-        clickTask?.cancel()
-        clickTask = nil
         nativeTask?.cancel()
         nativeTask = nil
-        native = nil
+        nativeList = NativeList()
         blockUntilExit = false
         primaryHeight = NSScreen.screens.first?.frame.maxY ?? 0
         screens = NSScreen.screens.map { $0.frame.flippingY(primaryHeight: primaryHeight) }
@@ -81,26 +78,21 @@ final class BarController {
     }
 
     private func handle(_ event: NSEvent) {
-        guard activationTask == nil else { return }
         let point = pointer
         let screen = screens.first { $0.contains(point) && point.y < $0.minY + 48 }
+        // 開啟其他 App 的選單時，雙箭頭仍然可以點，所以先記下每次按下。
+        if event.type != .mouseMoved { followPress(at: point, on: event.type == .leftMouseDown ? screen : nil) }
+        guard activationTask == nil else { return }
         if event.type != .mouseMoved {
             dismiss()
             blockUntilExit = screen != nil
-            if native != nil {
-                native?.didClick(at: point)
-            } else if event.type == .leftMouseDown, let screen {
-                checkNativeClick(screen: screen, point: point)
-            }
             return
         }
 
         if screen == nil { blockUntilExit = false }
         // 展開後交給 RowLayout 判斷，讓游標能穿過兩排之間的空隙。
         guard !panel.isVisible else { return }
-        guard let screen, !blockUntilExit, clickTask == nil,
-            native == nil, NSEvent.pressedMouseButtons == 0
-        else {
+        guard let screen, !blockUntilExit, nativeTask == nil, NSEvent.pressedMouseButtons == 0 else {
             if hover != nil { dismiss() }
             return
         }
@@ -213,53 +205,31 @@ final class BarController {
         }
     }
 
-    /// 點按交給 macOS 處理。這裡只等清單展開，之後負責在用完時收起。
-    private func checkNativeClick(screen: CGRect, point: CGPoint) {
-        clickTask?.cancel()
-        clickTask = Task { [weak self] in
-            var click = NativeClick(at: point)
+    /// 點按交給 macOS 處理。這裡只等清單展開，並在用完時收起。每次按下都重新開始讀取。
+    private func followPress(at point: CGPoint, on screen: CGRect?) {
+        if let previous = nativeList.press(at: point, on: screen, at: ProcessInfo.processInfo.systemUptime) {
+            Task { [access] in await access.collapse(on: previous) }
+        }
+        guard screen != nil else { return }
+        nativeTask?.cancel()
+        nativeTask = Task { [weak self] in
             var delay = Duration.milliseconds(130)
-            while true {
+            while let screen = self?.nativeList.screen, self?.nativeList.isIdle == false {
                 try? await Task.sleep(for: delay)
-                delay = .milliseconds(60)
                 guard let self, !Task.isCancelled else { return }
+                let start = ProcessInfo.processInfo.systemUptime
+                let isPressed = NSEvent.pressedMouseButtons != 0
                 let menu = await self.access.read(on: screen)?.menu
                 guard !Task.isCancelled else { return }
-                let step = click.next(
-                    menu, isPressed: NSEvent.pressedMouseButtons != 0,
-                    at: ProcessInfo.processInfo.systemUptime)
-                if step == .wait { continue }
-                self.clickTask = nil
-                if case .watch(let menu) = step { self.track(menu: menu, screen: screen) }
-                return
-            }
-        }
-    }
-
-    private func track(menu: MenuBar, screen: CGRect, grace: TimeInterval = 0) {
-        nativeTask?.cancel()
-        let earliestClose = ProcessInfo.processInfo.systemUptime + grace
-        native = NativeSession(menu: menu)
-        nativeTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(160))
-                guard let self, !Task.isCancelled else { return }
-                guard await self.access.read(on: screen)?.menu.expanded == true else { break }
-                guard !Task.isCancelled else { return }
-                guard ProcessInfo.processInfo.systemUptime >= earliestClose else { continue }
-                let tracking = NSEvent.pressedMouseButtons != 0 || Self.hasMenu(attachedTo: menu)
-                if self.native?.shouldCollapse(
-                    at: ProcessInfo.processInfo.systemUptime,
-                    pointer: self.pointer, isTracking: tracking) == true
+                let isTracking = isPressed || menu.map(Self.hasMenu) == true
+                if self.nativeList.next(
+                    menu, pointer: self.pointer, isPressed: isPressed, isTracking: isTracking, at: start)
                 {
                     await self.access.collapse(on: screen)
-                    break
                 }
+                delay = .milliseconds(self.nativeList.isWaiting ? 60 : 160)
             }
-            if !Task.isCancelled {
-                self?.native = nil
-                self?.nativeTask = nil
-            }
+            if !Task.isCancelled { self?.nativeTask = nil }
         }
     }
 
