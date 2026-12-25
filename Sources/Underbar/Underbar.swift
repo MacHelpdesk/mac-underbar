@@ -65,7 +65,6 @@ final class Underbar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateSettings()
         model.authorized = AXIsProcessTrusted()
         if model.authorized { controller.start() } else { controller.stop() }
-        model.filtersIndicator = controller.filtersIndicator
     }
 
     private func showWelcome() {

@@ -59,8 +59,6 @@ struct MenuBar: Equatable, Sendable {
     }
 }
 
-enum PanelSide: Sendable { case bottom, left }
-
 struct RowLayout: Equatable, Sendable {
     static let inset: CGFloat = 6
     static let height: CGFloat = 44
@@ -73,21 +71,19 @@ struct RowLayout: Equatable, Sendable {
     let rows: Int
     let columns: Int
 
-    let side: PanelSide
     let badgeWidth: CGFloat
     let notice: String?
 
     init(
-        menu: MenuBar, screen: CGRect, pointer: CGPoint, count: Int, spacing: Int = 8, side: PanelSide = .bottom,
-        notice: String? = nil
+        menu: MenuBar, screen: CGRect, pointer: CGPoint, count: Int, spacing: Int = 8, notice: String? = nil
     ) {
-        self.side = side
-        let left = side == .left && !menu.indicator.isNull
         self.notice = notice
-        badgeWidth = notice != nil ? 245 : (count == 0 ? 150 : 66)
+        badgeWidth = notice == nil ? 66 : 245
+        // 提示要使用者去點雙箭頭，所以靠齊雙箭頭，不跟著游標。
+        let atIndicator = notice != nil && !menu.indicator.isNull
         let controls = 2 * Self.inset + Self.controls + badgeWidth
-        let right =
-            left ? min(screen.maxX - 8, max(menu.indicator.maxX + 6, screen.minX + controls + 56)) : screen.maxX - 8
+        let edge = screen.maxX - 8
+        let right = atIndicator ? min(edge, max(menu.indicator.maxX + 6, screen.minX + 8 + controls)) : edge
         let available = max(1, right - screen.minX - 8 - controls)
         slot = 28 + CGFloat(IconSpacing.clamped(spacing))
         // 下排優先換行，整組靠近游標。只有整個螢幕都容納不下時才要水平捲動。
@@ -95,11 +91,12 @@ struct RowLayout: Equatable, Sendable {
         let fitDown = max(1, Int((screen.maxY - menu.frame.maxY - Self.gap - 8) / Self.height))
         let n = max(0, count)
         let minimumRows = n == 0 ? 1 : 1 + (n - 1) / fitAcross
-        rows = side == .bottom ? min(minimumRows, fitDown) : 1
+        rows = min(minimumRows, fitDown)
         columns = n == 0 ? 0 : 1 + (n - 1) / rows
         contentWidth = CGFloat(columns) * slot
         let width = min(available, contentWidth) + controls
-        let x = left ? right - width : max(screen.minX + 8, min(round(pointer.x - width / 2), right - width))
+        let x =
+            atIndicator ? right - width : max(screen.minX + 8, min(round(pointer.x - width / 2), right - width))
         frame = CGRect(x: x, y: menu.frame.maxY + Self.gap, width: width, height: Self.height * CGFloat(rows))
     }
 
@@ -119,6 +116,36 @@ struct RowLayout: Equatable, Sendable {
                     x: frame.minX, y: menu.frame.minY, width: frame.width,
                     height: menu.frame.height + Self.gap)
             ).contains(point)
+    }
+}
+
+/// macOS 在放開滑鼠鍵後才展開清單。按著時持續等待，放開後再等一小段時間。
+struct NativeClick {
+    enum Step: Equatable {
+        case wait, stop
+        case watch(MenuBar)
+    }
+
+    private let point: CGPoint
+    private var releasedAt: TimeInterval?
+
+    init(at point: CGPoint) { self.point = point }
+
+    /// `menu` 為 nil 表示這次沒有讀到選單列，視為尚未展開。
+    mutating func next(_ menu: MenuBar?, isPressed: Bool, at time: TimeInterval) -> Step {
+        if let menu {
+            guard menu.isOverIndicator(point) else { return .stop }
+            if menu.expanded { return .watch(menu) }
+        }
+        guard !isPressed else {
+            releasedAt = nil
+            return .wait
+        }
+        guard let releasedAt else {
+            releasedAt = time
+            return .wait
+        }
+        return time - releasedAt >= 0.6 ? .stop : .wait
     }
 }
 

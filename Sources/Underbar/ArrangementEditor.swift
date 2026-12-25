@@ -404,7 +404,7 @@ private struct ArrangementHelp: View {
                     Divider()
                     Text("上排和下排互補").font(.headline)
                     Text("「上排以外全部」會在下排補齊目前狀態列沒顯示的按鈕。即使其他螢幕看得到，這裡也會保留。自選清單的 ↑ 表示這個按鈕目前在上排。")
-                    Text("點雙箭頭只看剩下的左側圖示。按住 Option 再點，才會展開 macOS 原始清單。")
+                    Text("點雙箭頭會往左展開 macOS 收起的全部圖示，包含已放進下排的。")
                     Text("調整原圖示").font(.headline)
                     Text("要改變上排的順序，請按住 ⌘ 在螢幕上方的選單列內左右拖移圖示，再點「重新讀取」。")
                 }
@@ -739,7 +739,7 @@ private struct ArrangementNote: View {
                 if editor.onTopCount > 0 {
                     Text("↑ 表示此螢幕的上排仍看得到。macOS 收起後，圖示就會出現在下排。")
                 } else {
-                    Text("一般點雙箭頭只看左側剩下的圖示。按住 Option 再點可查看系統完整清單。")
+                    Text("點雙箭頭會往左展開 macOS 收起的全部圖示，包含已放進下排的。")
                 }
             }
         }

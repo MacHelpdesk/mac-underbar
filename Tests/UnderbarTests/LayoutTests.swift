@@ -111,16 +111,6 @@ struct LayoutTests {
         #expect(session.shouldCollapse(at: 20.4, pointer: point, isTracking: false) == true)
     }
 
-    @Test func nativeClosesAfterLeavingOnly() {
-        var session = NativeSession(menu: expanded)
-        session.didClick(at: arrow.center)
-        #expect(session.shouldCollapse(at: 0, pointer: arrow.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 1, pointer: screen.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 1.2, pointer: arrow.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 2, pointer: screen.center, isTracking: false) == false)
-        #expect(session.shouldCollapse(at: 2.5, pointer: screen.center, isTracking: false) == true)
-    }
-
     @Test func menuWindows() {
         #expect(menu.isAttachedMenu(CGRect(x: 410, y: -40, width: 220, height: 180), layer: 101))
         #expect(menu.isAttachedMenu(CGRect(x: 805, y: 38, width: 280, height: 381), layer: 25))
