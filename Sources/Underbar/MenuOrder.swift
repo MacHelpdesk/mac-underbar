@@ -169,10 +169,10 @@ enum MenuOrder {
         let names = entries(items, in: table)
         let row = rightToLeft(items.filter { !$0.isOverflow }) + collapsed(items)
         let known = row.filter { $0.appSource != nil }.compactMap { names[$0.id] }
-        let rank = Dictionary(
-            uniqueKeysWithValues: known.sorted { (table[$0] ?? 0, $0) < (table[$1] ?? 0, $1) }.enumerated()
-                .map { ($1, Double($0)) })
-        return known.count - Sequences.longestIncreasing(known.compactMap { rank[$0] }).count
+        // 數字相同時，哪一個在右邊都符合。
+        let sorted = known.indices.sorted { (table[known[$0]] ?? 0, $0) < (table[known[$1]] ?? 0, $1) }
+        let rank = Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($1, Double($0)) })
+        return known.count - Sequences.longestIncreasing(known.indices.compactMap { rank[$0] }).count
     }
 
     // MARK: - 排列

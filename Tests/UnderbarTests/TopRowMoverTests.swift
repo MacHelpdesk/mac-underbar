@@ -249,6 +249,55 @@ struct TopRowMoverTests {
         #expect(pending == nil)
     }
 
+    // spectra-scenario: top-row-order / a restored order is confirmed / an assigned icon disappears while it is confirmed
+    @Test func theSameReadingHasToShowEveryAssignedIcon() async {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        var pending: TopRowMover.Pending?
+        #expect(await mover(fake, bar, store: store).apply(selection("A", "B", "E"), pending: &pending) == .moved)
+        // 第一次讀取還看得到 A，之後就不見了。
+        pending = .init(expected: [FakeBar.key("A")])
+        var reads = 0
+        let fading = TopRowMover(
+            store: store, isAllowed: { true },
+            read: {
+                reads += 1
+                var current = bar
+                current.table = fake.values ?? [:]
+                return current.items.filter { reads == 1 || $0.rowKey != FakeBar.key("A") }
+            }, pause: {})
+        #expect(
+            await fading.apply(selection("A", "B", "E"), pending: &pending)
+                == .left(0, unlisted: [FakeBar.key("A")]))
+        #expect(pending != nil)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / a restore that wrote only a part
+    @Test func aPartialRestoreIsStillCompared() async throws {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        #expect(await mover(fake, bar, store: store).apply(selection("A", "B", "E")) == .moved)
+        fake.acceptsOnly = [FakeBar.entry("A")]
+        var pending: TopRowMover.Pending?
+        #expect(
+            await mover(fake, bar, store: store).apply(RowArrangement(), pending: &pending) == .needsAccess)
+        #expect(pending != nil)
+        fake.acceptsOnly = nil
+        #expect(await mover(fake, bar, store: store).apply(RowArrangement(), pending: &pending) == .restored)
+        #expect(fake.values == bar.table)
+    }
+
+    @Test func equalNumbersAreInPlaceInEitherOrder() {
+        var bar = bar(room: 500)
+        bar.table[FakeBar.entry("B")] = 10
+        let items = bar.items
+        #expect(MenuOrder.outOfPlace(items, in: bar.table) == 0)
+        bar.table[FakeBar.entry("C")] = 5
+        #expect(MenuOrder.outOfPlace(items, in: bar.table) == 1)
+    }
+
     // spectra-scenario: top-row-order / a selection is applied / nothing was written before
     @Test func aFailureBeforeWritingDoesNotAskForTheFile() async {
         let bar = bar()
@@ -362,7 +411,7 @@ struct TopRowMoverTests {
             // 順序還原了，但讀不到選單列就無法核對，視窗要留著說明。
             #expect(await !editor.apply(to: saved, saved: { _ in }))
             #expect(fake.values == ["A": restores ? 10 : 25])
-            #expect(editor.message?.contains(restores ? "已寫入" : "沒有調整") == true)
+            #expect(editor.message?.contains(restores ? "無法確認" : "沒有調整") == true)
         }
     }
 

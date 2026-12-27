@@ -56,7 +56,9 @@ struct TopRowMover {
         if done == .restored, let problem = restore(&pending) { return problem }
         guard let written = pending else { return .unchanged }
         if let problem = await mismatch(afterWriting: true) { return problem }
-        return written.kept.isEmpty ? done : .kept(written.kept.count)
+        let table = store.table.read()
+        let kept = written.kept.filter { table.map { $0.keys }?.contains($0) ?? true }
+        return kept.isEmpty ? done : .kept(kept.count)
     }
 
     private func move(_ assigned: Set<RowKey>, _ keys: [RowKey], _ pending: inout Pending?) async -> Outcome {
@@ -65,9 +67,7 @@ struct TopRowMover {
         guard let items = await read() else { return .unavailable }
         // 只調整下排的次序時，上排不必重來一次，但仍要核對。
         if MenuOrder.waiting(items, assigned: assigned).isEmpty, changed == nil || changed == assigned {
-            let unlisted = (pending?.expected ?? []).intersection(assigned).subtracting(listed(items))
-            guard unlisted.isEmpty else { return .left(0, unlisted: unlisted) }
-            if let problem = await mismatch(afterWriting: pending != nil) { return problem }
+            if let problem = await mismatch(afterWriting: pending != nil, assigned, pending) { return problem }
             return finished(.unchanged, items, assigned, pending)
         }
         if changed != nil, let problem = restore(&pending) { return problem }
@@ -79,8 +79,7 @@ struct TopRowMover {
             guard let fresh = attempt == 0 && isSettled ? items : await read() else { return .unavailable }
             let waiting = Set(MenuOrder.waiting(fresh, assigned: assigned).compactMap(\.rowKey))
             guard !waiting.isEmpty else {
-                let unlisted = (pending?.expected ?? []).intersection(assigned).subtracting(listed(fresh))
-                guard unlisted.isEmpty else { return .left(0, unlisted: unlisted) }
+                if let problem = await mismatch(afterWriting: true, assigned, pending) { return problem }
                 return finished(changed == nil ? .unchanged : .restored, fresh, assigned, pending)
             }
             // 沒有收起的圖示就沒有交界可以排，不必請使用者選檔案。
@@ -113,29 +112,41 @@ struct TopRowMover {
     private func finished(
         _ outcome: Outcome, _ items: [StatusItem], _ assigned: Set<RowKey>, _ pending: Pending?
     ) -> Outcome {
-        guard let kept = pending?.kept, !kept.isEmpty, let table = store.table.read() else { return outcome }
+        guard let kept = pending?.kept, !kept.isEmpty else { return outcome }
+        guard let table = store.table.read() else { return .kept(kept.count) }
         let names = MenuOrder.entries(items, in: table)
         let picked = items.filter { $0.rowKey.map(assigned.contains) ?? false }.compactMap { names[$0.id] }
-        let rest = kept.subtracting(picked)
+        let rest = kept.subtracting(picked).filter { table[$0] != nil }
         return rest.isEmpty ? outcome : .kept(rest.count)
     }
 
     /// 重讀選單列，每個圖示都在順序表的次序上，才回傳 nil。
+    /// 有指定的圖示時，同一次讀到的清單裡也要看得到它們，而且都已經收起。
     /// 這次沒有寫入，又不能讀順序表時，沒有東西可以核對。
-    private func mismatch(afterWriting: Bool) async -> Outcome? {
+    private func mismatch(
+        afterWriting: Bool, _ assigned: Set<RowKey> = [], _ pending: Pending? = nil
+    ) async -> Outcome? {
         guard isAllowed(), afterWriting || store.table.read() != nil else {
             return afterWriting ? .needsAccess : nil
         }
-        var misplaced: Int?
+        let expected = (pending?.expected ?? []).intersection(assigned)
+        var problem: Outcome?
         for attempt in 0..<6 {
             // 剛寫入時，選單列還沒有更新。
             if attempt > 0 || afterWriting { await pause() }
             guard let items = await read(), let table = store.table.read() else { continue }
             let count = MenuOrder.outOfPlace(items, in: table)
-            if count == 0 { return nil }
-            misplaced = count
+            let onTop = MenuOrder.waiting(items, assigned: assigned).count
+            let unlisted = expected.subtracting(listed(items))
+            if onTop > 0 || !unlisted.isEmpty {
+                problem = .left(onTop, unlisted: unlisted)
+            } else if count > 0 {
+                problem = .outOfPlace(count)
+            } else {
+                return nil
+            }
         }
-        return misplaced.map(Outcome.outOfPlace) ?? .unconfirmed
+        return problem ?? .unconfirmed
     }
 
     /// 只有在清單裡看到它已經收起，才算完成。找不到不算，原本就收起的指定圖示也一樣。
@@ -178,6 +189,8 @@ struct TopRowMover {
         guard isAllowed() else { return .needsAccess }
         do {
             var written = pending ?? Pending()
+            // 只寫入一部分也算寫過，之後要核對。
+            pending = written
             written.kept.formUnion(try store.restore())
             pending = written
             return nil

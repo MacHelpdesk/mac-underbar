@@ -335,10 +335,10 @@ final class ArrangementEditorModel {
         let outcome = await mover.apply(draft, pending: &written)
         pending = written
         orderRecord = Self.record(of: order)
-        // 視窗還開著時，顯示的位置要和選單列一致。
+        // 寫過而視窗還開著時，顯示的位置要和選單列一致。
         switch outcome {
-        case .unchanged, .moved, .restored: break
-        default: await reload(on: displayID)
+        case .left, .kept: await reload(on: displayID)
+        default: if written != nil { await reload(on: displayID) }
         }
         return report(outcome)
     }
@@ -369,7 +369,7 @@ final class ArrangementEditorModel {
         case .notFollowed(let count):
             message = String(localized: "已寫入新順序，但選單列沒有變化，還有 \(count) 個在上排。可能要登出再登入。")
         case .unconfirmed:
-            message = String(localized: "已寫入新順序，但讀不到選單列。請按「重新讀取」確認結果。")
+            message = String(localized: "無法確認結果，因為讀不到選單列或順序檔。請按「重新讀取」，再套用一次。")
         case .busy:
             message = String(localized: "其他程式正在更動順序，上排沒有調整。請稍後再套用。")
         case .unavailable:
