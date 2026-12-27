@@ -322,7 +322,7 @@ Underbar SHALL read and write the table only after the user has selected the fil
 ---
 ### Requirement: A restored order is confirmed
 
-After the previous order was written, Underbar SHALL read the menu bar again until the icons of apps have the order of the table, for at least 2 seconds, also when the order is restored before a new selection is applied. Only when every icon is in its place SHALL the restore count as done. The icons that the menu bar has now SHALL be compared with the table as it is now. Icons without a certain entry cannot be compared, and the icons of one app are not told apart. As long as a change that was written is not confirmed, applying again in the same window SHALL first compare again, and SHALL compute new numbers only after the icons agree with the table. It SHALL still count the icons that kept their place, and the assigned icons that were listed before the change SHALL be listed again before it counts as done.
+After the previous order was written, Underbar SHALL read the menu bar again until the icons of apps have the order of the table, for at least 2 seconds, also when the order is restored before a new selection is applied. Only when every icon is in its place SHALL the restore count as done. The icons that the menu bar has now SHALL be compared with the table as it is now. Icons without a certain entry cannot be compared, and the icons of one app are not told apart. As long as a change that was written is not confirmed, applying again in the same window SHALL compare again, also after a restore that wrote only a part, and SHALL compute new numbers only after the icons agree with the table. A restore SHALL NOT wait for this, because it needs only the table, so the user can always go back. It SHALL still count the icons that kept their place, and the assigned icons that were listed before the change SHALL be listed and collapsed in the same reading of the menu bar in which the order agrees before it counts as done. Icons with equal numbers agree in either order.
 
 When icons are out of place, the window SHALL stay open and say how many. When the menu bar could not be read, it SHALL say that the result could not be confirmed. When icons kept their place and are not in the new selection, it SHALL stay open and say how many, also after a new selection was applied. While the window stays open after a change that was written, it SHALL show the places that the menu bar has now, when it can be read.
 
@@ -366,3 +366,15 @@ When icons are out of place, the window SHALL stay open and say how many. When t
 - **GIVEN** a selection with A, B and E that was applied, after which macOS numbered the icons again
 - **WHEN** a selection with B and E is applied
 - **THEN** A is to the right of C again, and the outcome is that all were moved
+
+##### Example: an assigned icon disappears while it is confirmed
+
+- **GIVEN** a selection that was applied and not confirmed, and an assigned icon that only the first reading still lists
+- **WHEN** the selection is applied again
+- **THEN** the outcome is that this icon is not listed
+
+##### Example: a restore that wrote only a part
+
+- **GIVEN** a restore of which the table took only one number
+- **WHEN** the default is applied again and the table takes the rest
+- **THEN** the outcome is that the order was restored, after the icons were compared
