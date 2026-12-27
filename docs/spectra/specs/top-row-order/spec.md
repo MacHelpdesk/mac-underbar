@@ -122,15 +122,15 @@ Underbar SHALL match an icon with an entry of the table by the bundle identifier
 ---
 ### Requirement: The previous order can be restored
 
-Before it writes, Underbar SHALL store the previous number and the new number of each entry it changes in its own settings folder. It SHALL change only these entries and SHALL keep every other entry as it finds it. It SHALL write only when the table is the one that the numbers were computed from. Otherwise it SHALL leave its stored numbers as they were, and SHALL read the icons and the table again before it computes new numbers. After writing it SHALL read the table again, and when the new numbers are not there it SHALL report that the change was refused. After a refused write, Underbar SHALL drop the stored numbers of every entry that does not have the number it wrote, and SHALL keep all of them when the table cannot be read. After a restore that wrote only some numbers, it SHALL keep the stored numbers of the entries that still have the number from before this restore, and drop the others.
+Before it writes, Underbar SHALL store the previous number and the new number of each entry it changes in its own settings folder. It SHALL change only these entries and SHALL keep every other entry as it finds it. It SHALL write only when the table is the one that the numbers were computed from. Otherwise it SHALL leave its stored numbers as they were, and SHALL read the icons and the table again before it computes new numbers. After writing it SHALL read the table again, and when the new numbers are not there it SHALL report that the change was refused. After a refused write, Underbar SHALL drop the stored numbers of every entry that does not have the number it wrote, and SHALL keep all of them when the table cannot be read. After a restore that wrote only some numbers, it SHALL keep the stored numbers of the entries that it was going to write and that still have the number from before this restore, and drop the others.
 
-Before a restore writes, the table SHALL be read again. When it is not the one that the numbers were computed from, they SHALL be computed again.
+Before a restore writes, the table SHALL be read again. When it is not the one that the numbers were computed from, they SHALL be computed again, up to three times. When the table changes every time, nothing SHALL be written, and the outcome SHALL be that something else is changing the order.
 
 Underbar SHALL restore the previous order before it computes a new one, when 「還原預設」 or 「上排以外全部」 is applied, and when the user switches off changing the top row and applies.
 
 macOS numbers the icons of all running apps again whenever one icon is moved, so a number does not say who wrote it. Underbar SHALL therefore also store the whole table as it was before and after its change, and SHALL restore by order. It SHALL compare the order of the entries after its change with their order now. When entries that Underbar did not change have other numbers now, only these and the changed entries SHALL be compared, because apps that are not running keep old numbers. The changed entries that are part of the longest common order, or that still have the number that Underbar wrote, SHALL be put back between the entries that were next to them before the change, with their previous number when it fits there. Every other changed entry was moved afterwards and SHALL keep its place, and so SHALL an entry for which no number fits between its neighbours. The outcome SHALL say how many entries keep their place. An entry that is not in the table any more SHALL NOT count. No other entry SHALL be changed. When two results are equally long, the one that treats fewer of the other entries as moved SHALL be used.
 
-A record that has no whole table SHALL restore the entries that still have the number Underbar wrote, and the others SHALL keep their place and count. The file of the record SHALL be readable only by the user, and the whole tables SHALL be deleted from it when nothing is left to restore. When its own settings cannot be read, the window SHALL say so when it opens, and applying SHALL NOT report that there was nothing to restore. A table that macOS could not synchronize SHALL count as not readable.
+A record that has no whole table SHALL restore the entries that still have the number Underbar wrote, and the others SHALL keep their place and count. The file of the record SHALL be readable only by the user from the moment it is written, and the whole tables SHALL be deleted from it when nothing is left to restore. When its own settings cannot be read, the window SHALL say so when it opens, and applying SHALL NOT report that there was nothing to restore. A table that macOS could not synchronize SHALL count as not readable.
 
 #### Scenario: the order is restored
 
@@ -224,7 +224,7 @@ A record that has no whole table SHALL restore the entries that still have the n
 ---
 ### Requirement: The result is read from the menu bar
 
-After the numbers are written, Underbar SHALL read the menu bar again until every assigned icon that was listed on the display before is listed as collapsed, for at least 2 seconds. An icon that is not listed any more SHALL NOT count as done, also when it was collapsed before and when the same arrangement is applied again in the same window. When some are left, the window SHALL stay open and say how many, and 「套用」 SHALL stay available for the same arrangement until the change is finished, also when an earlier change of another selection has not been restored. The other icons SHALL also have the order of the table. When every assigned icon is collapsed and this order is different, the window SHALL say how many icons are out of place. It SHALL distinguish the cases that the icons kept their order, that some are left, that some are not listed, and that the menu bar could not be read. An icon that comes or goes and was not to be moved SHALL NOT change which case it is. While a change is applied, the window SHALL NOT read the icons again or change the arrangement.
+After the numbers are written, Underbar SHALL read the menu bar again until every assigned icon that was listed on the display before is listed as collapsed, for at least 2 seconds. An icon that is not listed any more SHALL NOT count as done, also when it was collapsed before and when the same arrangement is applied again in the same window. When some are left, the window SHALL stay open and say how many, and 「套用」 SHALL stay available for the same arrangement until the change is finished, also when an earlier change of another selection has not been restored. The other icons SHALL also have the order of the table, and when the table can be read this SHALL be compared also when a selection is applied that needs no new number. When every assigned icon is collapsed and this order is different, the window SHALL say how many icons are out of place. It SHALL distinguish the cases that the icons kept their order, that some are left, that some are not listed, and that the menu bar could not be read. An icon that comes or goes and was not to be moved SHALL NOT decide whether the icons kept their order. While a change is applied, the window SHALL NOT read the icons again or change the arrangement.
 
 When no icon is collapsed, Underbar SHALL NOT ask for the file. Restoring SHALL NOT need the previewed display, but when that display is gone the result SHALL be reported as not confirmed. Any other change SHALL then be reported as not made.
 
@@ -252,6 +252,12 @@ Underbar SHALL read and write the table only after the user has selected the fil
 - **GIVEN** a menu bar that collapses every assigned icon and shows two other icons in the wrong order
 - **WHEN** the selection is applied, applied again, and applied a third time after these icons have the right order
 - **THEN** the outcome is twice that one icon is out of place, and then that nothing is left to do
+
+##### Example: nothing was written before
+
+- **GIVEN** a file that was not selected, and a first attempt that could not read the menu bar
+- **WHEN** a selection of collapsed icons is applied again, and then the default
+- **THEN** nothing is left to do both times, and the file is not asked for
 
 ##### Example: macOS does not follow
 
@@ -316,7 +322,7 @@ Underbar SHALL read and write the table only after the user has selected the fil
 ---
 ### Requirement: A restored order is confirmed
 
-After the previous order was written, Underbar SHALL read the menu bar again until the icons of apps have the order of the table, for at least 2 seconds, also when the order is restored before a new selection is applied. Only when every icon is in its place SHALL the restore count as done. The icons that the menu bar has now SHALL be compared with the table as it is now. Icons without a certain entry cannot be compared, and the icons of one app are not told apart. As long as a change that was written is not confirmed, applying again in the same window SHALL compare again, also when nothing is left to write.
+After the previous order was written, Underbar SHALL read the menu bar again until the icons of apps have the order of the table, for at least 2 seconds, also when the order is restored before a new selection is applied. Only when every icon is in its place SHALL the restore count as done. The icons that the menu bar has now SHALL be compared with the table as it is now. Icons without a certain entry cannot be compared, and the icons of one app are not told apart. As long as a change that was written is not confirmed, applying again in the same window SHALL first compare again, and SHALL compute new numbers only after the icons agree with the table. It SHALL still count the icons that kept their place, and the assigned icons that were listed before the change SHALL be listed again before it counts as done.
 
 When icons are out of place, the window SHALL stay open and say how many. When the menu bar could not be read, it SHALL say that the result could not be confirmed. When icons kept their place and are not in the new selection, it SHALL stay open and say how many, also after a new selection was applied. While the window stays open after a change that was written, it SHALL show the places that the menu bar has now, when it can be read.
 
@@ -340,8 +346,14 @@ When icons are out of place, the window SHALL stay open and say how many. When t
 ##### Example: macOS does not follow the restored order
 
 - **GIVEN** a menu bar that keeps the order C D F E A B, or that cannot be read, after the order A B C D E F was restored
-- **WHEN** the default is applied, and applied again
-- **THEN** the outcome is both times that three icons are out of place, or that it is not confirmed, until the menu bar follows
+- **WHEN** the default is applied, applied again, and then a selection is applied
+- **THEN** the outcome of the default is both times that three icons are out of place, or that it is not confirmed, the selection writes nothing, and only after the menu bar follows nothing is left to do
+
+##### Example: kept icons are reported once the order is confirmed
+
+- **GIVEN** an icon that keeps its place, and a menu bar that cannot be read when the default is applied
+- **WHEN** the default is applied again and the menu bar can be read
+- **THEN** the outcome is that one keeps its place
 
 ##### Example: kept icons are reported with a new selection
 
