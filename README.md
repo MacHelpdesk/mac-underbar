@@ -2,7 +2,7 @@
 
 游標停在 Mac 選單列右上角，下排就會列出這個螢幕的狀態列沒有顯示的按鈕。其他螢幕已經看得到的按鈕，在這裡仍然找得到。可以一次框選多個圖示，自訂下排的內容與順序。
 
-**[下載「安裝 Underbar」0.5.1](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.5.1/Underbar-0.5.1.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.5.1/Underbar-0.5.1.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
+**[下載「安裝 Underbar」0.6.2](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.6.2/Underbar-0.6.2.zip)**　·　[SHA-256 校驗檔](https://github.com/MacHelpdesk/mac-underbar/releases/download/v0.6.2/Underbar-0.6.2.zip.sha256)　·　[所有版本](https://github.com/MacHelpdesk/mac-underbar/releases)
 
 <img src="docs/underbar.png" alt="Underbar 設定視窗，可排列圖示、調整停留時間與兩排間距" width="444">
 
@@ -12,7 +12,7 @@ Underbar 平常在背景執行，不占選單列的位置，也不需要螢幕�
 
 需要配備 Apple 晶片、執行 macOS 27 或以上版本的 Mac。
 
-1. 解壓縮 `Underbar-0.5.1.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
+1. 解壓縮 `Underbar-0.6.2.zip`，按兩下 **「安裝 Underbar」**。安裝程式會自動啟動 Underbar。安裝程式與 App 都已使用 Developer ID 簽章、通過 Apple 公證並附上票證。
 2. 若出現提示，按「開啟輔助使用設定…」，在「系統設定」→「隱私權與安全性」→「輔助使用」中允許 Underbar。無須開啟螢幕錄製。
 3. 將游標移到選單列右上角。若所有圖示都已顯示在上排，就不會出現下排。再開啟一次 Underbar，按「排列圖示…」可預先指定圖示收起後的位置。
 
@@ -139,7 +139,7 @@ open .build/Underbar.app
 - `scripts/release.sh --sign-only` 執行測試、編譯與正式簽章，不會上傳。
 - 設定環境變數 `NOTARY_PROFILE` 後執行 `scripts/release.sh --notarize`。腳本先送 Underbar 公證並附上票證，再將它放入安裝程式，簽署安裝程式後送交第二次公證。最後從 ZIP 重新解壓縮，分別檢查兩者的簽章、票證與 Gatekeeper 結果。
 - 若已送出公證但等待中斷，使用同一個設定檔執行 `scripts/release.sh --resume`，接續已送出的申請並完成剩餘的封裝與公證。
-- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.5.1.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
+- 驗證成功後，只需從 `.release/<版本>/` 取出版本 ZIP 和對應的 `.zip.sha256`。發布前請在同一資料夾執行 `shasum -a 256 -c Underbar-0.6.2.zip.sha256` 確認檔案完整。腳本不會自行發布到 GitHub。
 - 發布前，在裝有較舊版本的 Mac 上，用帶有下載標記的安裝程式實際更新一次。已安裝相同版本時，安裝程式只會啟動它，測不到安裝。`curl` 下載或本機建置的檔案沒有這個標記，測不出 macOS 對瀏覽器下載檔的處理。將 `.release/<版本>/` 裡已公證的 ZIP 解壓縮到另一個資料夾，在那裡執行下面的指令加上標記，再從 Finder 按兩下「安裝 Underbar」。確認安裝程式沒有顯示錯誤、新版已從「應用程式」資料夾啟動，設定也沒有改變，並把結果寫進 Release 說明。任何一項不符就不要發布。
 
   ```bash
@@ -148,6 +148,7 @@ open .build/Underbar.app
 
 ## 驗證範圍
 
+- 在 macOS 27.4 用帶有下載標記的 0.6.2 公證版安裝程式，更新個人「應用程式」資料夾中的 0.6.2 測試版。更新後的新版沒有標記，並從「應用程式」資料夾啟動，設定檔未變。**尚未實測**：從 0.5.1 直接更新。
 - 在 macOS 27.4 的主螢幕，用 0.6.2 的程式碼對真正的選單列測試還原。先前收起 9 個圖示之後，macOS 已經重新編號，這 9 個都認得出來。還原約 0.6 秒，其中 6 個回到上排，其餘的次序也和收起之前相同。再套用 34 個自選圖示，約 0.6 秒後上排沒有剩下的，位置不一致的是 0 個。這次從終端機執行，沿用終端機的檔案權限，沒有操作視窗上的按鈕。**尚未實測**：多個螢幕，以及登出再登入。
 - 在 macOS 27.4 的主螢幕，用 0.6.1 的程式碼測試「圖示可能排不下的 App」。程式找出 7 個 App。把它們的順序紀錄暫時移到清單中間後，7 個 App 的圖示都出現在 macOS 的清單裡，之後還原，順序檔內容與測試前相同。這次從終端機執行，沿用終端機的檔案權限。**尚未實測**：視窗上的「找出是哪些 App…」按鈕，以及多個螢幕。
 - 在 macOS 27.4 的主螢幕，用 0.6.0 的程式碼對真正的選單列測試「上排一起調整」。上排的 6 個指定圖示在約 0.6 秒內全部離開，約 1 秒後，原本收起的圖示都還在清單中（macOS 更新清單時，最左側的項目會短暫不見）。再次套用不會重做，移除一個指定圖示後它回到上排，還原後的順序檔內容與測試前相同。另外確認電池圖示可以移動，收起後仍在清單中。這次從終端機執行，沿用終端機的檔案權限，沒有操作視窗上的按鈕。**尚未實測**：在檔案面板選取順序檔、重新開啟 App 後授權是否仍然有效、登出再登入，以及多個螢幕。
