@@ -13,7 +13,7 @@ Underbar SHALL NOT take a click on the double arrow away from macOS: it SHALL cr
 #### Scenario: a plain click on the arrow
 
 - **WHEN** the user clicks the double arrow without a modifier key
-- **THEN** macOS expands every collapsed item to the left, the ones assigned to the bottom row included
+- **THEN** macOS expands the collapsed items that fit to the left, the ones assigned to the bottom row included
 
 ##### Example: no event tap in the sources
 
@@ -26,28 +26,6 @@ Underbar SHALL NOT take a click on the double arrow away from macOS: it SHALL cr
 - **GIVEN** the Swift files of the app target
 - **WHEN** the lines that contain `雙箭頭` are read
 - **THEN** there is at least one, and none contains `Option`
-
-
-<!-- @trace
-source: idd-19-native-left
-updated: 2026-12-25
-code:
-  - CHANGELOG.md
-  - README.md
-  - Resources/Info.plist
-  - Sources/Underbar/ArrangementEditor.swift
-  - Sources/Underbar/BarController.swift
-  - Sources/Underbar/IndicatorClick.swift
-  - Sources/Underbar/Layout.swift
-  - Sources/Underbar/MenuAccess.swift
-  - Sources/Underbar/RowPanel.swift
-  - Sources/Underbar/Underbar.swift
-  - Sources/Underbar/Welcome.swift
-  - Tests/UnderbarTests/ExclusiveRowsTests.swift
-  - Tests/UnderbarTests/LayoutTests.swift
-  - Tests/UnderbarTests/NativeListTests.swift
-  - docs/underbar.png
--->
 
 ---
 ### Requirement: The expanded list is closed after use
