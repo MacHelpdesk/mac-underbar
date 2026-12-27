@@ -13,7 +13,7 @@ final class FakeTable {
     var acceptsOnly: Set<String>?
     /// 第幾次讀取時由其他程式改表。
     var intrusions = [Int: (inout [String: Double]) -> Void]()
-    private var reads = 0
+    private(set) var reads = 0
     fileprivate var hidden = false
     private(set) var writes = 0
     init(_ values: [String: Double]?) { self.values = values }
@@ -77,14 +77,14 @@ struct MenuOrderStoreTests {
         let store = MenuOrderStore(table: fake.table, file: scratchFile())
         try store.apply(["A": 25], for: [])
         fake.values?["A"] = 35
-        #expect(try store.restore() == 1)
+        #expect(try store.restore().count == 1)
         #expect(fake.values == ["A": 35, "B": 20, "C": 30])
         #expect(!store.hasChanges)
 
         // 只有數字不同、次序沒變，圖示就沒有被移走。
         try store.apply(["A": 45], for: [])
         fake.values?["A"] = 47
-        #expect(try store.restore() == 0)
+        #expect(try store.restore().isEmpty)
         #expect(fake.values == ["A": 35, "B": 20, "C": 30])
     }
 
@@ -96,10 +96,11 @@ struct MenuOrderStoreTests {
         try store.apply(["A": 43, "C": 46], for: [])
         // 使用者把 D 移到最右邊，其餘的次序不變。
         fake.values = ["D": 150.5, "B": 170.5, "X": 25, "A": 190.5, "C": 210.5, "E": 230.5]
-        #expect(try store.restore() == 0)
+        #expect(try store.restore().isEmpty)
         let order = ["A", "B", "C", "E"].sorted { (fake.values?[$0] ?? 0) < (fake.values?[$1] ?? 0) }
         #expect(order == ["A", "B", "C", "E"])
-        #expect(fake.values?["B"] == 170.5 && fake.values?["D"] == 150.5 && fake.values?["X"] == 25)
+        #expect(fake.values?["B"] == 170.5 && fake.values?["D"] == 150.5)
+        #expect(fake.values?["X"] == 25 && fake.values?["E"] == 230.5)
         #expect(!store.hasChanges)
     }
 
@@ -110,7 +111,7 @@ struct MenuOrderStoreTests {
         try store.apply(["A": 43, "B": 46], for: [])
         // 使用者把 A 移到 C 的右邊：由右到左 A C D B E。
         fake.values = ["A": 150.5, "C": 170.5, "D": 190.5, "B": 210.5, "E": 230.5]
-        #expect(try store.restore() == 1)
+        #expect(try store.restore().count == 1)
         #expect(fake.values?["A"] == 150.5)
         #expect((fake.values?["B"] ?? 0) < 170.5)
     }
@@ -126,7 +127,7 @@ struct MenuOrderStoreTests {
         content["after"] = nil
         try (content as NSDictionary).write(to: file)
         fake.values?["B"] = 99
-        #expect(try store.restore() == 1)
+        #expect(try store.restore().count == 1)
         #expect(fake.values == ["A": 10, "B": 99])
     }
 
@@ -134,18 +135,19 @@ struct MenuOrderStoreTests {
     @Test func randomRestoresPutEveryIconBack() throws {
         var random = SeededGenerator(state: 45)
         for _ in 0..<500 {
+            // 前兩個一定在執行，一個改寫、一個不改寫。
             let names = (0..<Int.random(in: 4...12, using: &random)).map { "I\($0)" }
-            let live = names.filter { _ in Int.random(in: 0..<5, using: &random) > 0 }
+            let live = names.indices.filter { $0 < 2 || Int.random(in: 0..<5, using: &random) > 0 }.map { names[$0] }
+            let changed = Set(live.filter { $0 == "I0" || ($0 != "I1" && Bool.random(using: &random)) })
             var before = [String: Double]()
             for (index, name) in names.shuffled(using: &random).enumerated() {
                 before[name] = Double(index * 20) + Double.random(in: 0..<20, using: &random)
             }
-            let changed = Set(live.filter { _ in Bool.random(using: &random) })
-            guard live.count - changed.count >= 1, !changed.isEmpty else { continue }
             let fake = FakeTable(before)
             let store = MenuOrderStore(table: fake.table, file: scratchFile())
             try store.apply(
-                Dictionary(uniqueKeysWithValues: changed.map { ($0, 1000 + Double.random(in: 0..<100, using: &random)) }),
+                Dictionary(
+                    uniqueKeysWithValues: changed.map { ($0, 1000 + Double.random(in: 0..<100, using: &random)) }),
                 for: [])
             // 執行中的圖示依目前的次序重新編號，沒有在執行的不變。
             var number = 150.5
@@ -153,13 +155,56 @@ struct MenuOrderStoreTests {
                 fake.values?[name] = number
                 number += Double(Int.random(in: 15...90, using: &random))
             }
-            #expect(try store.restore() == 0)
+            let renumbered = try #require(fake.values)
+            #expect(try store.restore().isEmpty)
             #expect(
                 live.sorted { fake.values![$0]! < fake.values![$1]! } == live.sorted { before[$0]! < before[$1]! })
-            for name in names where !changed.contains(name) && !live.contains(name) {
-                #expect(fake.values?[name] == before[name])
-            }
+            #expect(names.allSatisfy { changed.contains($0) || fake.values?[$0] == renumbered[$0] })
         }
+    }
+
+    // spectra-scenario: top-row-order / the order is restored / no number fits between the neighbours
+    @Test func keepsAnIconThatFitsNowhere() throws {
+        let fake = FakeTable(["A": 10, "X": 20, "B": 30])
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        try store.apply(["X": 40], for: [])
+        fake.values = ["A": 20, "B": 20, "X": 50]
+        #expect(try store.restore() == ["X"])
+        #expect(fake.values == ["A": 20, "B": 20, "X": 50])
+        #expect(!store.hasChanges)
+    }
+
+    // spectra-scenario: top-row-order / the order is restored / something else writes during a refused restore
+    @Test func doesNotTakeOverNumbersOfAFailedRestore() throws {
+        let fake = FakeTable(["A": 10, "B": 20, "C": 30, "D": 40])
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        try store.apply(["A": 35, "B": 45], for: [])
+        // 還原只寫入 A，同時其他程式把 B 移到最右邊。
+        fake.acceptsOnly = ["A"]
+        fake.intrusions[fake.reads + 3] = { $0["B"] = 5 }
+        #expect(throws: MenuOrderStore.Failure.refused) { _ = try store.restore() }
+        fake.acceptsOnly = nil
+        #expect(try store.restore().isEmpty)
+        #expect(fake.values == ["A": 10, "B": 5, "C": 30, "D": 40])
+
+        // 計算之後表又變了，就用新的內容重算。
+        let busy = FakeTable(["A": 10, "B": 20])
+        let other = MenuOrderStore(table: busy.table, file: scratchFile())
+        try other.apply(["A": 25], for: [])
+        busy.intrusions[busy.reads + 2] = { $0["B"] = 30 }
+        #expect(try other.restore().isEmpty)
+        #expect(busy.values == ["A": 10, "B": 30])
+    }
+
+    @Test func theRecordIsPrivate() throws {
+        let file = scratchFile()
+        let store = MenuOrderStore(table: FakeTable(["A": 10]).table, file: file)
+        try store.apply(["A": 25], for: [])
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+        _ = try store.restore()
+        let content = try #require(NSDictionary(contentsOf: file))
+        #expect(content["before"] == nil && content["after"] == nil)
     }
 
     // spectra-scenario: top-row-order / the order is restored / a refused write is reported

@@ -134,28 +134,39 @@ struct MenuOrderStore {
         }
     }
 
-    /// 回傳有幾個圖示在改寫之後又被移到別處，所以維持目前的位置。
-    func restore() throws -> Int {
+    /// 回傳放不回去、維持目前位置的項目。已經不在順序表裡的不算。
+    func restore() throws -> Set<String> {
         let state = try load()
-        guard !state.changes.isEmpty else { return 0 }
-        guard let current = table.read() else { throw Failure.refused }
-        let plan = plan(for: state, in: current)
-        guard plan.values.isEmpty || write(plan.values, over: current) else {
-            guard let saved = table.read() else { throw Failure.refused }
-            // 只留下還沒有還原的，之後可以再試。
-            try update { state in
-                state.changes = state.changes.filter { plan.values[$0.key] != nil && plan.values[$0.key] != saved[$0.key] }
-                    .reduce(into: [:]) { result, item in
-                        result[item.key] = saved[item.key].map { Change(previous: item.value.previous, applied: $0) }
-                    }
-                if state.before != nil { state.after = saved }
-                if state.changes.isEmpty { state.forget() }
+        guard !state.changes.isEmpty else { return [] }
+        for _ in 0..<3 {
+            guard let current = table.read() else { throw Failure.refused }
+            let plan = plan(for: state, in: current)
+            // 計算之後表又變了，就重新計算。
+            guard let latest = table.read() else { throw Failure.refused }
+            guard latest == current else { continue }
+            if !plan.values.isEmpty, !write(plan.values, over: current) {
+                try keepUnrestored(plan, from: current)
+            } else {
+                try update { $0.forget() }
             }
-            guard try changedKeys() == nil else { throw Failure.refused }
-            return plan.moved.count
+            return plan.kept
         }
-        try update { $0.forget() }
-        return plan.moved.count
+        throw Failure.changedElsewhere
+    }
+
+    /// 還原只寫入一部分時，留下其餘的紀錄，之後可以再試。數字和寫入前不同的，是其他程式改的，不再認領。
+    private func keepUnrestored(_ plan: MenuOrderRestore.Plan, from current: [String: Double]) throws {
+        guard let saved = table.read() else { throw Failure.refused }
+        try update { state in
+            for (entry, change) in state.changes {
+                let isLeft = plan.values[entry].map { $0 != saved[entry] } ?? false
+                let left = isLeft && saved[entry] == current[entry] ? saved[entry] : nil
+                state.changes[entry] = left.map { Change(previous: change.previous, applied: $0) }
+            }
+            if state.before != nil { state.after = saved }
+            if state.changes.isEmpty { state.forget() }
+        }
+        throw Failure.refused
     }
 
     private func plan(for state: State, in current: [String: Double]) -> MenuOrderRestore.Plan {
@@ -166,7 +177,7 @@ struct MenuOrderStore {
         let exact = state.changes.filter { current[$0.key] == $0.value.applied }
         return MenuOrderRestore.Plan(
             values: exact.mapValues(\.previous),
-            moved: Set(state.changes.keys).subtracting(exact.keys).filter { current[$0] != nil })
+            kept: Set(state.changes.keys).subtracting(exact.keys).filter { current[$0] != nil })
     }
 
     private func write(_ values: [String: Double], over current: [String: Double]) -> Bool {
@@ -208,6 +219,8 @@ struct MenuOrderStore {
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
         try PropertyListEncoder().encode(state).write(to: file, options: .atomic)
+        // 內容包含 App 的識別碼，只給這個使用者讀取。
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 }
 

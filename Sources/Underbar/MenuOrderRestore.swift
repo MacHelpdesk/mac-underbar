@@ -6,8 +6,8 @@ enum MenuOrderRestore {
     struct Plan {
         /// 要寫入的數字。
         var values = [String: Double]()
-        /// 改寫之後又被移到別處的項目，維持目前的位置。
-        var moved = Set<String>()
+        /// 改寫之後又被移到別處，或放不回原本鄰居之間的項目，維持目前的位置。
+        var kept = Set<String>()
     }
 
     /// `before` 和 `after` 是改寫前後的整張表，`changed` 是改寫過的項目。
@@ -24,12 +24,12 @@ enum MenuOrderRestore {
         let sequence = sorted(compared, by: after)
         let rank = Dictionary(uniqueKeysWithValues: sorted(compared, by: current).enumerated().map { ($1, $0) })
         let count = sequence.count
-        let kept = Sequences.longestIncreasing(
+        let common = Sequences.longestIncreasing(
             sequence.map { Double(rank[$0] ?? 0) }, weight: { changed.contains(sequence[$0]) ? count : count + 1 })
-        let inPlace = Set(kept.map { sequence[$0] })
+        let inPlace = Set(common.map { sequence[$0] })
         let owned = changed.filter { inPlace.contains($0) || current[$0] == after[$0] }
 
-        var plan = Plan(moved: changed.subtracting(owned))
+        var plan = Plan(kept: changed.subtracting(owned))
         var table = current
         var fixed = inPlace.subtracting(changed)
         let loose = all.subtracting(fixed).subtracting(owned)
@@ -43,7 +43,11 @@ enum MenuOrderRestore {
             lower = max(lower, loose.filter(isRight).compactMap { table[$0] }.filter { $0 < upper }.max() ?? lower)
             upper = min(
                 upper, loose.filter { !isRight($0) }.compactMap { table[$0] }.filter { $0 > lower }.min() ?? upper)
-            let value = number(between: lower, and: upper, preferring: before[entry] ?? 0)
+            // 兩側的數字相同時沒有位置可放。
+            guard let value = number(between: lower, and: upper, preferring: before[entry] ?? 0) else {
+                plan.kept.insert(entry)
+                continue
+            }
             table[entry] = value
             fixed.insert(entry)
             if value != current[entry] { plan.values[entry] = value }
@@ -51,11 +55,13 @@ enum MenuOrderRestore {
         return plan
     }
 
-    private static func number(between lower: Double, and upper: Double, preferring value: Double) -> Double {
-        if value > lower, value < upper { return value }
-        if lower.isInfinite { return upper - 1 }
-        if upper.isInfinite { return lower + 1 }
-        return lower + (upper - lower) / 2
+    private static func number(between lower: Double, and upper: Double, preferring value: Double) -> Double? {
+        let result =
+            if value > lower, value < upper { value }
+            else if lower.isInfinite { upper - 1 }
+            else if upper.isInfinite { lower + 1 }
+            else { lower + (upper - lower) / 2 }
+        return result.isFinite && result > lower && result < upper ? result : nil
     }
 
     private static func precedes(_ first: String, _ second: String, in table: [String: Double]) -> Bool {

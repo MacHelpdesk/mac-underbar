@@ -31,10 +31,10 @@ struct FakeBar {
         return placed.reversed()
     }
 
-    /// 模擬使用者移動一個圖示之後：macOS 把執行中的圖示依次序重新編號，數字是右邊所有圖示的寬度總和。
+    /// 模擬使用者移動一個圖示之後：macOS 把執行中的圖示依次序重新編號，數字是右邊所有圖示的寬度總和。`other` 是 nil 就移到最右邊。
     func renumbered(moving name: String? = nil, behind other: String? = nil) -> [String: Double] {
         var order = icons.sorted { (table[Self.entry($0.name)] ?? 0) < (table[Self.entry($1.name)] ?? 0) }
-        if let name, let other, let from = order.firstIndex(where: { $0.name == name }) {
+        if let name, let from = order.firstIndex(where: { $0.name == name }) {
             let icon = order.remove(at: from)
             order.insert(icon, at: (order.firstIndex { $0.name == other } ?? -1) + 1)
         }

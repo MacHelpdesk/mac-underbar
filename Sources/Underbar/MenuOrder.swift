@@ -164,32 +164,15 @@ enum MenuOrder {
             .compactMap(\.rowKey)
     }
 
-    /// 選單列上有幾個圖示的次序和順序表不同。`known` 是寫入前就對好項目的圖示。
-    /// 只能依 App 核對，同一個 App 的多個圖示之間不分辨。清單會增減，只比較前後都有的 App。
-    static func outOfPlace(_ items: [StatusItem], known: [String: String], in table: [String: Double]) -> Int {
-        let expected = known.filter { table[$0.key] != nil }
-            .sorted { (table[$0.key] ?? 0, $0.key) < (table[$1.key] ?? 0, $1.key) }.map(\.value)
-        let actual = sequence(items).map(\.source)
-        func counts(_ sources: [String]) -> [String: Int] { Dictionary(grouping: sources) { $0 }.mapValues(\.count) }
-        let (wanted, found) = (counts(expected), counts(actual))
-        func numbered(_ sources: [String]) -> [String] {
-            var seen = [String: Int]()
-            return sources.filter { wanted[$0] == found[$0] }.map { source in
-                seen[source, default: 0] += 1
-                return "\(source) \(seen[source] ?? 0)"
-            }
-        }
-        let rank = Dictionary(uniqueKeysWithValues: numbered(actual).enumerated().map { ($1, Double($0)) })
-        let order = numbered(expected).compactMap { rank[$0] }
-        return order.count - Sequences.longestIncreasing(order).count
-    }
-
-    /// 對得到項目的 App 圖示：項目 → 來源。
-    static func known(_ items: [StatusItem], in table: [String: Double]) -> [String: String] {
+    /// 選單列上有幾個 App 圖示的次序和順序表不同。對不到項目的圖示無法核對，不計算。
+    static func outOfPlace(_ items: [StatusItem], in table: [String: Double]) -> Int {
         let names = entries(items, in: table)
-        return items.reduce(into: [:]) { result, item in
-            if item.appSource != nil, let name = names[item.id] { result[name] = item.rowKey?.source }
-        }
+        let row = rightToLeft(items.filter { !$0.isOverflow }) + collapsed(items)
+        let known = row.filter { $0.appSource != nil }.compactMap { names[$0.id] }
+        let rank = Dictionary(
+            uniqueKeysWithValues: known.sorted { (table[$0] ?? 0, $0) < (table[$1] ?? 0, $1) }.enumerated()
+                .map { ($1, Double($0)) })
+        return known.count - Sequences.longestIncreasing(known.compactMap { rank[$0] }).count
     }
 
     // MARK: - 排列
