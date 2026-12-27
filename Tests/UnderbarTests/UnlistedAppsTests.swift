@@ -9,17 +9,17 @@ private struct Bar {
     private var next: pid_t = 100
 
     @discardableResult
-    mutating func run(_ id: String, executable: String? = nil) -> pid_t {
+    mutating func run(_ id: String?, executable: String? = nil) -> pid_t {
         next += 1
-        running.append(UnlistedApps.App(pid: next, id: id, executable: executable))
+        running.append(UnlistedApps.App(pid: next, bundleID: id, executable: executable))
         return next
     }
 
     /// 由左到右加入。`isListed` 是 false 時，只有其他螢幕看得到。
-    mutating func add(_ pid: pid_t, collapsed: Bool, isListed: Bool = true, system: String? = nil) {
+    mutating func add(_ pid: pid_t, collapsed: Bool, isListed: Bool = true) {
         items.append(
             StatusItem(
-                id: UUID(), pid: pid, systemIdentifier: system, label: nil, isOverflow: collapsed || !isListed,
+                id: UUID(), pid: pid, systemIdentifier: nil, label: nil, isOverflow: collapsed || !isListed,
                 nativeX: collapsed ? 500 : 600 + CGFloat(items.count) * 30, width: 24,
                 place: isListed ? items.count : nil))
     }
@@ -35,7 +35,7 @@ private struct Bar {
     /// 找到的 App 的名稱。無法確定時是 nil。
     func found(_ table: [String: Double]) -> [String]? {
         guard case .found(let apps) = look(table) else { return nil }
-        return apps.map(\.id)
+        return apps.map { $0.bundleID ?? "-" }
     }
 }
 
@@ -66,13 +66,15 @@ struct UnlistedAppsTests {
         #expect(bar.found(entries(["a": 100, "b": 200, "c": 150, "d": 200, "e": 250, "f": 300])) == ["d", "e"])
     }
 
-    // spectra-scenario: unlisted-icons / the list is full / several entries of one app
-    @Test func severalEntriesOfOneApp() {
+    // spectra-scenario: unlisted-icons / the list is full / running copies of one app
+    @Test func runningCopies() {
         var bar = Bar()
-        bar.add("a", collapsed: true)
-        bar.run("c")
-        bar.run("c")
-        #expect(bar.found(entries(["a": 100, "c": 150, "c": 250])) == ["c"])
+        bar.add("a", executable: "a-old", collapsed: true)
+        bar.run("a", executable: "a-new")
+        bar.run("c", executable: "c-old")
+        bar.run("c", executable: "c-new")
+        bar.run("d")
+        #expect(bar.found(entries(["a-new": 100, "c-new": 150, "c": 250, "d": 90])) == ["c"])
     }
 
     // spectra-scenario: unlisted-icons / the list is full / an app with a listed icon
@@ -99,6 +101,17 @@ struct UnlistedAppsTests {
         bar.run("b", executable: "helper")
         bar.run("c", executable: "helper")
         #expect(bar.found(entries(["a": 100, "b": 200, "helper": 300])) == ["b"])
+    }
+
+    // spectra-scenario: unlisted-icons / the list is full / programs without a bundle ID
+    @Test func noBundleID() {
+        var bar = Bar()
+        bar.add("a", collapsed: true)
+        bar.run(nil, executable: "helper")
+        bar.run(nil, executable: "helper")
+        bar.run(nil, executable: "tool")
+        let table = entries(["a": 100, "helper": 200, "tool": 300])
+        #expect(bar.look(table) == .found([bar.running[3]]))
     }
 
     // spectra-scenario: unlisted-icons / the list is full / a listed icon without a known entry
@@ -132,13 +145,21 @@ struct UnlistedAppsTests {
         #expect(bar.found(table) == ["c"])
     }
 
+    // spectra-scenario: unlisted-icons / the list is full / the icons of macOS
+    @Test func iconsOfMacOS() {
+        var bar = Bar()
+        bar.add("com.apple.MenuBarAgent", collapsed: true)
+        bar.add("a", collapsed: true)
+        bar.run("c")
+        #expect(bar.found(entries(["com.apple.MenuBarAgent": 300, "a": 100, "c": 200])) == ["c"])
+    }
+
     // spectra-scenario: unlisted-icons / the list is full / nothing is certain
     @Test func nothingIsCertain() {
         var bar = Bar()
-        bar.add(bar.run("system"), collapsed: true, system: "com.apple.menuextra.battery")
         bar.add("a", collapsed: true)
         bar.run("c")
-        #expect(bar.look(entries(["system": 50, "c": 200])) == .unknown)
+        #expect(bar.look(entries(["c": 200])) == .unknown)
     }
 
     // spectra-scenario: unlisted-icons / the list is full / nothing is collapsed
@@ -156,7 +177,7 @@ struct UnlistedAppsTests {
             var random = Seeded(state: seed)
             var bar = Bar()
             for index in 0..<Int.random(in: 1...4, using: &random) {
-                let pid = bar.run(["a", "b", "c", "圖"][index], executable: ["tool", "a", nil].randomElement(using: &random)!)
+                let pid = bar.run(["a", "b", nil, "圖"][index], executable: ["tool", "a", nil].randomElement(using: &random)!)
                 for _ in 0..<Int.random(in: 0...2, using: &random) { bar.add(pid, collapsed: .random(using: &random)) }
             }
             var table = [String: Double]()
@@ -167,11 +188,11 @@ struct UnlistedAppsTests {
             guard case .found(let apps) = bar.look(table) else { continue }
             let listed = Set(bar.items.map(\.pid))
             let isValid =
-                Set(apps.map(\.id)).count == apps.count
+                Set(apps.map(\.identity)).count == apps.count
                 && apps.allSatisfy { app in
                     !listed.contains(app.pid)
                         && table.keys.contains { key in
-                            [app.id, app.executable].contains { $0.map { key.hasPrefix("status:\($0)::") } ?? false }
+                            [app.bundleID, app.executable].contains { $0.map { key.hasPrefix("status:\($0)::") } ?? false }
                         }
                 }
             #expect(isValid, "seed \(seed) table \(table) running \(bar.running)")
@@ -220,25 +241,77 @@ struct UnlistedAppsTests {
         #expect(read == ["table"])
     }
 
-    // spectra-scenario: unlisted-icons / the file is selected / messages after the selection
-    @Test func messagesAfterTheSelection() {
-        func message(_ wasRead: Bool, _ result: UnlistedApps.Result, isStored: Bool) -> String? {
-            UnlistedApps.messageAfterSelecting(wasRead: wasRead, result: result, isStored: isStored)
-        }
-        #expect(message(false, .needsFile, isStored: true) == nil)
-        #expect(message(true, .needsFile, isStored: true)?.contains("還沒有開放") == true)
-        #expect(message(true, .found([]), isStored: false)?.contains("再選一次") == true)
-        #expect(message(true, .found([]), isStored: true) == nil)
+    // spectra-scenario: unlisted-icons / the arrangement window reads the icons / the saved file
+    @Test func savedFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "order.plist")
+        let table = MenuOrderTable.preferences(at: file)
+        #expect(table.saved() == nil)
+
+        let content = NSDictionary(dictionary: [MenuOrderTable.name: ["status:a::Item-0": 100.0]])
+        try content.write(to: file)
+        let before = try Data(contentsOf: file)
+        #expect(table.saved() == ["status:a::Item-0": 100])
+        #expect(try Data(contentsOf: file) == before)
+
+        try Data("damaged".utf8).write(to: file)
+        #expect(table.saved() == nil)
     }
 
-    // spectra-scenario: unlisted-icons / the window shows the result / the text of each result
-    @Test func textOfEachResult() {
-        let app = UnlistedApps.App(pid: 1, id: "a", executable: nil)
-        #expect(UnlistedApps.Result.found([app, app]).text?.contains("2") == true)
-        #expect(UnlistedApps.Result.found([]).text == nil)
-        #expect(UnlistedApps.Result.needsFile.text?.isEmpty == false)
-        #expect(UnlistedApps.Result.unknown.text?.contains("無法確定") == true)
-        let results: [UnlistedApps.Result] = [.found([app, app]), .found([]), .needsFile, .unknown]
-        #expect(results.map(\.offersFile) == [false, false, true, false])
+    // spectra-scenario: unlisted-icons / the file is selected / messages after the selection
+    @Test(arguments: [
+        (MenuOrderAccess.Choice.cancelled, true, UnlistedApps.Result.needsFile, String?.some("先前的訊息")),
+        (.otherFile, true, .needsFile, "選到的不是 com.apple.MenuBar.plist，無法找出排不下的圖示。"),
+        (.granted, false, .needsFile, "讀取失敗的原因"),
+        (.granted, true, .needsFile, "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。"),
+        (.once, true, .found([]), "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。"),
+        (.granted, true, .found([]), String?.none),
+    ])
+    @MainActor
+    func messageAfterSelection(
+        choice: MenuOrderAccess.Choice, wasRead: Bool, result: UnlistedApps.Result, message: String?
+    ) async {
+        let editor = ArrangementEditorModel(original: RowArrangement())
+        editor.message = "先前的訊息"
+        editor.unlistedApps = .needsFile
+        await editor.selectedOrderFile(choice) {
+            editor.message = wasRead ? nil : "讀取失敗的原因"
+            if wasRead { editor.unlistedApps = result }
+            return wasRead
+        }
+        #expect(editor.message == message)
+    }
+
+    // spectra-scenario: unlisted-icons / the file is selected / a reading is already running
+    @Test @MainActor
+    func readingIsAlreadyRunning() async throws {
+        let editor = ArrangementEditorModel(original: RowArrangement())
+        editor.loading = true
+        var reads = 0
+        let selection = Task { @MainActor in
+            await editor.selectedOrderFile(.granted) {
+                reads += 1
+                return true
+            }
+        }
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(reads == 0)
+        editor.loading = false
+        await selection.value
+        #expect(reads == 1)
+    }
+
+    // spectra-scenario: unlisted-icons / the window shows the result / the row for each result
+    @Test func rowForEachResult() {
+        let apps = [1, 2].map { UnlistedApps.App(pid: $0, bundleID: "app\($0)", executable: nil) }
+        let found = UnlistedApps.Result.found(apps).row
+        #expect(found?.text == "可能有 2 個 App 的圖示排不下")
+        #expect(found?.action == .explain(apps))
+        #expect(UnlistedApps.Result.found([]).row == nil)
+        #expect(UnlistedApps.Result.needsFile.row?.action == .selectFile)
+        #expect(UnlistedApps.Result.unknown.row?.text == "無法確定有沒有排不下的圖示。")
+        #expect(UnlistedApps.Result.unknown.row?.action == nil)
     }
 }

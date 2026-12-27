@@ -59,7 +59,7 @@ final class ArrangementEditorModel {
     var draft: RowArrangement
     private(set) var inventory = [CatalogIcon]()
     private var catalog = [RowKey: CatalogIcon]()
-    private(set) var loading = false
+    var loading = false
     private(set) var loaded = false
     var message: String?
     var hint: String?
@@ -75,7 +75,7 @@ final class ArrangementEditorModel {
     /// 上次套用後不在清單中的圖示。
     private var unlisted = Set<RowKey>()
     /// 圖示可能排不下、macOS 沒有列出的 App。
-    private(set) var unlistedApps = UnlistedApps.Result.found([])
+    var unlistedApps = UnlistedApps.Result.found([])
     private let isAllowed: @MainActor (MenuOrderStore) -> Bool
     private(set) var applying = false
     var askingAccess = false
@@ -233,7 +233,7 @@ final class ArrangementEditorModel {
         populate((left + top).map(CatalogIcon.init(item:)))
         if let order {
             unlistedApps = UnlistedApps.look(
-                for: snapshot.items, isAllowed: { isAllowed(order) }, table: order.table.read,
+                for: snapshot.items, isAllowed: { isAllowed(order) }, table: order.table.saved,
                 running: { UnlistedApps.running })
         }
         return true
@@ -244,15 +244,23 @@ final class ArrangementEditorModel {
         guard let order else { return }
         let choice = MenuOrderAccess.request(
             order, note: String(localized: "現在只讀取順序，不會改變選單列。之後調整上排也會使用這個授權。"))
+        await selectedOrderFile(choice) { await reload(on: displayID) }
+    }
+
+    /// `read` 回傳有沒有讀成。沒有讀成時，它會說明原因。
+    func selectedOrderFile(_ choice: MenuOrderAccess.Choice, read: () async -> Bool) async {
         switch choice {
         case .cancelled: return
         case .otherFile: message = String(localized: "選到的不是 com.apple.MenuBar.plist，無法找出排不下的圖示。")
         case .granted, .once:
-            let wasRead = await reload(on: displayID)
-            if let text = UnlistedApps.messageAfterSelecting(
-                wasRead: wasRead, result: unlistedApps, isStored: choice == .granted)
-            {
-                message = text
+            while loading {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
+            guard await read() else { return }
+            if unlistedApps == .needsFile {
+                message = String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。")
+            } else if choice == .once {
+                message = String(localized: "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。")
             }
         }
     }
@@ -577,37 +585,25 @@ private struct DisplaySummary: View {
 private struct UnlistedAppsRow: View {
     let editor: ArrangementEditorModel
 
+    @State private var explains = false
+
     var body: some View {
-        if let text = editor.unlistedApps.text {
+        if let row = editor.unlistedApps.row {
             HStack(spacing: 9) {
-                Text(verbatim: text).foregroundStyle(.secondary)
-                if editor.unlistedApps.offersFile {
+                Text(verbatim: row.text).foregroundStyle(.secondary)
+                switch row.action {
+                case .selectFile:
                     Button("找出是哪些 App…") { Task { await editor.selectOrderFile() } }
                         .disabled(editor.loading)
-                } else if case .found(let apps) = editor.unlistedApps {
-                    UnlistedAppsSummary(apps: apps)
+                case .explain(let apps):
+                    Button("查看是哪些 App") { explains.toggle() }
+                        .popover(isPresented: $explains) { UnlistedAppsHelp(apps: apps) }
+                case nil: EmptyView()
                 }
             }
             .controlSize(.small)
             .font(.callout)
         }
-    }
-}
-
-private struct UnlistedAppsSummary: View {
-    let apps: [UnlistedApps.App]
-    @State private var open = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(apps.prefix(10), id: \.pid) { app in
-                UnlistedAppIcon(app: app).frame(width: 18, height: 18)
-                    .help(app.name)
-            }
-        }
-        .accessibilityHidden(true)
-        Button("查看說明") { open.toggle() }
-            .popover(isPresented: $open) { UnlistedAppsHelp(apps: apps) }
     }
 }
 
@@ -617,7 +613,7 @@ private struct UnlistedAppsHelp: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("圖示可能排不下的 App").font(.headline)
-            Text("雙箭頭收起的那一側空間有限。排不下的圖示，macOS 不會列出，所以下排放不了，Underbar 也點不到。")
+            Text("點一下雙箭頭，macOS 會往左展開收起的圖示，但空間有限。排不下的圖示不會展開，macOS 也不會列出，所以下排放不了，Underbar 也點不到。")
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(apps, id: \.pid) { app in

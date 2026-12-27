@@ -5,10 +5,12 @@ import AppKit
 enum UnlistedApps {
     struct App: Equatable {
         let pid: pid_t
-        /// Bundle ID，沒有時是執行檔名稱。相同的視為同一個 App。
-        let id: String
+        let bundleID: String?
         /// 有些 App 在順序表用執行檔名稱登記。
         let executable: String?
+
+        /// Bundle ID 相同的是同一個 App。沒有 bundle ID 時分不出來，每個程序各算一個。
+        var identity: String { bundleID ?? "pid:\(pid)" }
     }
 
     enum Result: Equatable {
@@ -17,18 +19,26 @@ enum UnlistedApps {
         case unknown
         case found([App])
 
-        /// 要不要提供選取順序檔的按鈕。
-        var offersFile: Bool { self == .needsFile }
-
-        /// 沒有要說明的事時是 nil。
-        var text: String? {
+        /// 視窗裡那一列的內容。沒有要說明的事時是 nil。
+        var row: Row? {
             switch self {
-            case .needsFile: String(localized: "少了圖示？macOS 不會列出排不下的圖示。")
-            case .unknown: String(localized: "無法確定有沒有排不下的圖示。")
+            case .needsFile: Row(text: String(localized: "少了圖示？macOS 不會列出排不下的圖示。"), action: .selectFile)
+            case .unknown: Row(text: String(localized: "無法確定有沒有排不下的圖示。"), action: nil)
+            case .found([]): nil
             case .found(let apps):
-                apps.isEmpty ? nil : String(localized: "可能有 \(apps.count) 個 App 的圖示排不下")
+                Row(text: String(localized: "可能有 \(apps.count) 個 App 的圖示排不下"), action: .explain(apps))
             }
         }
+    }
+
+    struct Row: Equatable {
+        enum Action: Equatable {
+            case selectFile
+            case explain([App])
+        }
+
+        let text: String
+        let action: Action?
     }
 
     /// 沒有選過順序檔就不讀。全部排得下時不必讀，也不必請使用者選檔案。
@@ -41,13 +51,6 @@ enum UnlistedApps {
         return .found(apps)
     }
 
-    /// 選取順序檔並重新讀取之後要說明的事。沒有讀成時，保留讀取失敗的原因。
-    static func messageAfterSelecting(wasRead: Bool, result: Result, isStored: Bool) -> String? {
-        guard wasRead else { return nil }
-        if result == .needsFile { return String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。") }
-        return isStored ? nil : String(localized: "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。")
-    }
-
     /// 正在執行、一個圖示都沒列出，而且紀錄排在清單最左邊的 App。無法確定清單排到哪裡時回傳 nil。
     /// 順序表會留著舊紀錄，數字較小的那些如果真的有圖示，早就排進清單了。
     private static func find(_ items: [StatusItem], table: [String: Double], running: [App]) -> [App]? {
@@ -57,36 +60,39 @@ enum UnlistedApps {
             guard let end = name.range(of: "::"), end.lowerBound > name.startIndex else { continue }
             numbers[String(name[..<end.lowerBound]), default: []].append(value)
         }
-        // 好幾個 App 的執行檔同名時，看不出那筆紀錄是誰的。
+
+        // macOS 自己的圖示不照順序表排進清單。
+        let copies = Dictionary(grouping: running.filter { $0.bundleID != "com.apple.MenuBarAgent" }, by: \.identity)
+        // 好幾個 App 都用同一個名稱時，看不出那筆紀錄是誰的。Bundle ID 只屬於一個 App。
         var owners = [String: Set<String>]()
-        for app in running {
-            for name in [app.id, app.executable].compactMap({ $0 }) { owners[name, default: []].insert(app.id) }
+        for app in copies.values.joined() {
+            for name in Set([app.bundleID, app.executable].compactMap(\.self)) {
+                owners[name, default: []].insert(app.identity)
+            }
         }
-        func entries(of app: App) -> [Double] {
-            let own = numbers[app.id] ?? []
-            guard let name = app.executable, name != app.id, owners[name]?.count == 1 else { return own }
-            return own + (numbers[name] ?? [])
+        let entries = copies.mapValues { apps in
+            let names = Set(apps.compactMap(\.executable)).filter { owners[$0]?.count == 1 }
+            return names.union(apps.compactMap(\.bundleID)).flatMap { numbers[$0] ?? [] }.sorted()
         }
 
-        let appsByPID = Dictionary(running.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
-        let listed = Dictionary(grouping: items.filter { $0.place != nil && $0.systemIdentifier == nil }) {
-            appsByPID[$0.pid]?.id
-        }
         // 一個 App 列出 n 個圖示，不論是哪幾筆紀錄，其中一個的數字至少是第 n 小的。
-        let certain = listed.values.compactMap { icons -> Double? in
-            guard icons.contains(where: isCollapsed), let app = appsByPID[icons[0].pid] else { return nil }
-            let values = entries(of: app).sorted()
-            return values.count < icons.count ? nil : values[icons.count - 1]
+        let certain = copies.compactMap { identity, apps -> Double? in
+            let pids = Set(apps.map(\.pid))
+            let icons = items.filter { $0.place != nil && pids.contains($0.pid) }
+            guard icons.contains(where: isCollapsed), let values = entries[identity], values.count >= icons.count
+            else { return nil }
+            return values[icons.count - 1]
         }
         guard let leftEnd = certain.max() else { return nil }
 
-        var seen = Set(items.compactMap { appsByPID[$0.pid]?.id })
-        return running.compactMap { app -> (app: App, value: Double)? in
-            guard seen.insert(app.id).inserted, let value = entries(of: app).filter({ $0 >= leftEnd }).min()
+        let listed = Set(items.map(\.pid))
+        return copies.compactMap { identity, apps -> (app: App, value: Double)? in
+            guard !apps.contains(where: { listed.contains($0.pid) }),
+                let value = entries[identity]?.first(where: { $0 >= leftEnd }), let app = apps.first
             else { return nil }
             return (app, value)
         }
-        .sorted { ($0.value, $0.app.id) < ($1.value, $1.app.id) }
+        .sorted { ($0.value, $0.app.identity) < ($1.value, $1.app.identity) }
         .map(\.app)
     }
 
@@ -94,16 +100,17 @@ enum UnlistedApps {
 
     @MainActor
     static var running: [App] {
-        NSWorkspace.shared.runningApplications.compactMap { app in
-            let executable = app.executableURL?.lastPathComponent
-            return (app.bundleIdentifier ?? executable).map {
-                App(pid: app.processIdentifier, id: $0, executable: executable)
-            }
+        NSWorkspace.shared.runningApplications.map { app in
+            App(
+                pid: app.processIdentifier, bundleID: app.bundleIdentifier,
+                executable: app.executableURL?.lastPathComponent)
         }
     }
 }
 
 extension UnlistedApps.App {
     @MainActor
-    var name: String { NSRunningApplication(processIdentifier: pid)?.localizedName ?? id }
+    var name: String {
+        NSRunningApplication(processIdentifier: pid)?.localizedName ?? bundleID ?? executable ?? String(pid)
+    }
 }

@@ -8,10 +8,19 @@ struct MenuOrderTable {
         path: "Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar.plist")
 
     let read: () -> [String: Double]?
+    /// 只讀磁碟上的檔案。`read` 會先同步，也會送出這個程式先前沒寫成功的變更。
+    var saved: () -> [String: Double]? = { nil }
     /// 回傳系統是否接受。接受之後仍要重讀，才能確定內容。
     let write: ([String: Double]) -> Bool
 
     static var system: MenuOrderTable { preferences(at: file) }
+
+    private static func checked(_ value: Any?) -> [String: Double]? {
+        guard let table = value as? [String: Double], !table.isEmpty, table.values.allSatisfy(\.isFinite) else {
+            return nil
+        }
+        return table
+    }
 
     /// 經由 CFPreferences 讀寫，選單列才會收到變更。直接改檔案會被系統的快取蓋掉。
     /// 指定使用者與主機，寫入後才會立刻讀到新值。
@@ -23,12 +32,10 @@ struct MenuOrderTable {
         return MenuOrderTable(
             read: {
                 // 同步失敗時，拿到的可能是舊的內容。
-                guard CFPreferencesSynchronize(domain, user, host),
-                    let table = CFPreferencesCopyValue(key, domain, user, host) as? [String: Double],
-                    !table.isEmpty, table.values.allSatisfy(\.isFinite)
-                else { return nil }
-                return table
+                guard CFPreferencesSynchronize(domain, user, host) else { return nil }
+                return checked(CFPreferencesCopyValue(key, domain, user, host))
             },
+            saved: { checked(NSDictionary(contentsOf: file)?[name]) },
             write: { table in
                 CFPreferencesSetValue(key, table as CFDictionary, domain, user, host)
                 return CFPreferencesSynchronize(domain, user, host)
