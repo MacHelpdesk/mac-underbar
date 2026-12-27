@@ -145,7 +145,7 @@ private struct Explanation: View {
                 }
             }
             let seconds = Double(delayTenths) / 10
-            Text("游標在右上角停留 \(seconds, format: .number) 秒，第二排就會展開。\n點雙箭頭可往左展開全部圖示，用完會自動收起。")
+            Text("游標在右上角停留 \(seconds, format: .number) 秒，第二排就會展開。\n點雙箭頭可往左展開收起的圖示，用完會自動收起。")
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)

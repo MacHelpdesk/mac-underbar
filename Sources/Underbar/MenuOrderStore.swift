@@ -187,13 +187,13 @@ enum MenuOrderAccess {
     /// `once`：這次可以使用，但授權沒有存下來。
     enum Choice { case granted, once, cancelled, otherFile }
 
-    static func request(_ store: MenuOrderStore) -> Choice {
+    static func request(_ store: MenuOrderStore, note: String = "") -> Choice {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.propertyList]
         panel.directoryURL = MenuOrderTable.file.deletingLastPathComponent()
-        panel.message = String(localized: "請選取 com.apple.MenuBar.plist，再按「允許」。")
+        panel.message = String(localized: "請選取 com.apple.MenuBar.plist，再按「允許」。") + note
         panel.prompt = String(localized: "允許")
         guard panel.runModal() == .OK, let url = panel.url else { return .cancelled }
         guard url.standardizedFileURL == MenuOrderTable.file.standardizedFileURL else { return .otherFile }
