@@ -44,7 +44,7 @@ struct MenuOrderTable {
     }
 }
 
-/// 保存改寫前後的數字，還原時只動仍等於 Underbar 寫入值的項目。
+/// 保存改寫前後的順序表，還原時只動之後沒有再被移走的項目。
 struct MenuOrderStore {
     enum Failure: Error {
         case refused
@@ -62,6 +62,16 @@ struct MenuOrderStore {
         var changes = [String: Change]()
         var keys = [RowKey]()
         var bookmark: Data?
+        /// 改寫前後的整張表，用來認出圖示原本的左右。舊版的紀錄沒有。
+        var before: [String: Double]?
+        var after: [String: Double]?
+
+        mutating func forget() {
+            changes = [:]
+            keys = []
+            before = nil
+            after = nil
+        }
     }
 
     let table: MenuOrderTable
@@ -103,6 +113,11 @@ struct MenuOrderStore {
             state.changes[entry] = Change(previous: owned ?? found, applied: value)
         }
         state.keys = keys
+        // 先前的改寫還在時，原本的次序是那時候的。
+        state.before =
+            original.changes.isEmpty
+            ? basis : original.before ?? basis.merging(original.changes.mapValues(\.previous)) { $1 }
+        state.after = basis.merging(values) { $1 }
         try save(state)
         // 還沒有寫入，紀錄就回到原本的樣子。這時表裡剛好有同一個數字，也不是 Underbar 寫的。
         guard let current = table.read() else {
@@ -119,14 +134,50 @@ struct MenuOrderStore {
         }
     }
 
-    func restore() throws {
+    /// 回傳放不回去、維持目前位置的項目。已經不在順序表裡的不算。
+    func restore() throws -> Set<String> {
         let state = try load()
-        guard !state.changes.isEmpty else { return }
-        guard let current = table.read() else { throw Failure.refused }
-        let owned = state.changes.filter { current[$0.key] == $0.value.applied }.mapValues(\.previous)
-        if !owned.isEmpty { _ = write(owned, over: current) }
-        try settle()
-        guard try changedKeys() == nil else { throw Failure.refused }
+        guard !state.changes.isEmpty else { return [] }
+        for _ in 0..<3 {
+            guard let current = table.read() else { throw Failure.refused }
+            let plan = plan(for: state, in: current)
+            // 計算之後表又變了，就重新計算。
+            guard let latest = table.read() else { throw Failure.refused }
+            guard latest == current else { continue }
+            if !plan.values.isEmpty, !write(plan.values, over: current) {
+                try keepUnrestored(plan, from: current)
+            } else {
+                try update { $0.forget() }
+            }
+            return plan.kept
+        }
+        throw Failure.changedElsewhere
+    }
+
+    /// 還原只寫入一部分時，留下其餘的紀錄，之後可以再試。數字和寫入前不同的，是其他程式改的，不再認領。
+    private func keepUnrestored(_ plan: MenuOrderRestore.Plan, from current: [String: Double]) throws {
+        guard let saved = table.read() else { throw Failure.refused }
+        try update { state in
+            for (entry, change) in state.changes {
+                let isLeft = plan.values[entry].map { $0 != saved[entry] } ?? false
+                let left = isLeft && saved[entry] == current[entry] ? saved[entry] : nil
+                state.changes[entry] = left.map { Change(previous: change.previous, applied: $0) }
+            }
+            if state.before != nil { state.after = saved }
+            if state.changes.isEmpty { state.forget() }
+        }
+        throw Failure.refused
+    }
+
+    private func plan(for state: State, in current: [String: Double]) -> MenuOrderRestore.Plan {
+        if let before = state.before, let after = state.after {
+            return MenuOrderRestore.plan(Set(state.changes.keys), before: before, after: after, current: current)
+        }
+        // 舊版的紀錄只有數字，數字變了就不知道原本在哪裡。
+        let exact = state.changes.filter { current[$0.key] == $0.value.applied }
+        return MenuOrderRestore.Plan(
+            values: exact.mapValues(\.previous),
+            kept: Set(state.changes.keys).subtracting(exact.keys).filter { current[$0] != nil })
     }
 
     private func write(_ values: [String: Double], over current: [String: Double]) -> Bool {
@@ -134,7 +185,7 @@ struct MenuOrderStore {
         return values.allSatisfy { saved[$0.key] == $0.value }
     }
 
-    /// 表裡仍是 Underbar 存下的數字，才算 Underbar 改的，其餘的紀錄都丟掉。
+    /// 寫入失敗之後使用。表裡仍是 Underbar 存下的數字，才算 Underbar 改的，其餘的紀錄都丟掉。
     /// 讀不到順序表就全部留著，之後還能還原。
     private func settle(keeping earlier: [String: Change] = [:]) throws {
         guard let current = table.read() else { return }
@@ -143,7 +194,7 @@ struct MenuOrderStore {
                 let candidates = [change, earlier[entry]].compactMap { $0 }
                 state.changes[entry] = candidates.first { $0.applied == current[entry] }
             }
-            if state.changes.isEmpty { state.keys = [] }
+            if state.changes.isEmpty { state.forget() } else { state.after = current }
         }
     }
 
@@ -167,7 +218,17 @@ struct MenuOrderStore {
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
-        try PropertyListEncoder().encode(state).write(to: file, options: .atomic)
+        // 內容包含 App 的識別碼，所以先寫入只有這個使用者讀得到的檔案，再換上去。
+        let data = try PropertyListEncoder().encode(state)
+        let draft = file.appendingPathExtension(UUID().uuidString)
+        guard
+            FileManager.default.createFile(
+                atPath: draft.path, contents: data, attributes: [.posixPermissions: 0o600]),
+            rename(draft.path, file.path) == 0
+        else {
+            try? FileManager.default.removeItem(at: draft)
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 }
 

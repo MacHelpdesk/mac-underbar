@@ -22,10 +22,11 @@ struct TopRowMoverTests {
     }
 
     private func mover(
-        _ fake: FakeTable, _ bar: FakeBar, follows: Bool = true, allowed: Bool = true
+        _ fake: FakeTable, _ bar: FakeBar, follows: Bool = true, allowed: Bool = true,
+        store: MenuOrderStore? = nil
     ) -> TopRowMover {
         TopRowMover(
-            store: MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { allowed },
+            store: store ?? MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { allowed },
             read: {
                 var current = bar
                 if follows, let values = fake.values { current.table = values }
@@ -122,6 +123,206 @@ struct TopRowMoverTests {
         }
     }
 
+    // spectra-scenario: top-row-order / a restored order is confirmed / every icon is in its place
+    @Test func restoresAfterAnIconWasMovedByHand() async {
+        var bar = bar(wide: 50)
+        let original = bar.table
+        let fake = FakeTable(bar.table)
+        let mover = mover(fake, bar)
+        #expect(await mover.apply(selection("A", "B", "E")) == .moved)
+        // 由右到左 C D F E A B。使用者把 D 移到最左邊，macOS 把所有圖示重新編號。
+        bar.table = fake.values ?? [:]
+        fake.values = bar.renumbered(moving: "D", behind: "B")
+        #expect(FakeBar.order(["A", "B", "C", "D", "E", "F"], in: fake.values ?? [:]) == "C F E A B D")
+        #expect(await mover.apply(RowArrangement()) == .restored)
+        #expect(
+            FakeBar.order(["A", "B", "C", "E", "F"], in: fake.values ?? [:])
+                == FakeBar.order(["A", "B", "C", "E", "F"], in: original))
+        #expect(await mover.apply(RowArrangement()) == .unchanged)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / an icon that was moved afterwards
+    @Test func saysWhichIconsWereMovedAfterwards() async {
+        var bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let mover = mover(fake, bar)
+        #expect(await mover.apply(selection("A", "B", "E")) == .moved)
+        bar.table = fake.values ?? [:]
+        // 使用者把 A 移回最右邊：由右到左 A C D F E B。
+        fake.values = bar.renumbered(moving: "A", behind: nil)
+        let outcome = await mover.apply(RowArrangement())
+        #expect(outcome == .kept(1))
+        let editor = ArrangementEditorModel(original: selection("D"), order: mover.store)
+        editor.populate([CatalogIcon(key: FakeBar.key("D"), name: "左", symbol: "star", overflow: true)])
+        #expect(!editor.report(.unconfirmed) && editor.canApply)
+        #expect(!editor.report(outcome) && editor.message?.contains("1") == true)
+        #expect(!editor.canApply)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / kept icons are reported with a new selection
+    @Test func aNewSelectionReportsKeptIcons() async {
+        var bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let mover = mover(fake, bar)
+        #expect(await mover.apply(selection("A", "B", "E")) == .moved)
+        bar.table = fake.values ?? [:]
+        fake.values = bar.renumbered(moving: "A", behind: nil)
+        let moved = fake.values
+        #expect(await mover.apply(selection("B", "E")) == .kept(1))
+        #expect(FakeBar.order(["A", "C", "D", "F", "B"], in: fake.values ?? [:]) == "A C D F B")
+        var now = bar
+        now.table = fake.values ?? [:]
+        #expect(now.items.first { $0.rowKey == FakeBar.key("B") }?.isOverflow == true)
+
+        // A 仍在清單中時會再收起一次，不算放不回去。
+        let again = FakeTable(bar.table)
+        let second = self.mover(again, bar)
+        again.values = self.bar(wide: 50).table
+        #expect(await second.apply(selection("A", "B", "E")) == .moved)
+        again.values = moved
+        #expect(await second.apply(selection("A", "B", "E")) == .moved)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / macOS does not follow the restored order
+    @Test func aRestoredOrderIsReadFromTheMenuBar() async {
+        let bar = bar(wide: 50)
+        for unreadable in [false, true] {
+            let fake = FakeTable(bar.table)
+            let store = MenuOrderStore(table: fake.table, file: scratchFile())
+            #expect(await mover(fake, bar, store: store).apply(selection("A", "B", "E")) == .moved)
+            var stuck = bar
+            stuck.table = fake.values ?? [:]
+            let expected: TopRowMover.Outcome = unreadable ? .unconfirmed : .outOfPlace(3)
+            let frozen = TopRowMover(
+                store: store, isAllowed: { true }, read: { unreadable ? nil : stuck.items }, pause: {})
+            // 由右到左原本是 C D F E A B，要回到 A B C D E F，至少有 3 個要換位置。
+            var pending: TopRowMover.Pending?
+            #expect(await frozen.apply(RowArrangement(), pending: &pending) == expected)
+            #expect(fake.values == bar.table)
+            // 再套用一次仍要核對，選單列跟上之後才算完成。改成新的清單也一樣，不先寫入。
+            #expect(await frozen.apply(RowArrangement(), pending: &pending) == expected)
+            let writes = fake.writes
+            #expect(await frozen.apply(selection("C"), pending: &pending) == (unreadable ? .unavailable : expected))
+            #expect(fake.writes == writes && pending != nil)
+            #expect(await mover(fake, bar, store: store).apply(RowArrangement(), pending: &pending) == .unchanged)
+            #expect(pending == nil)
+        }
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / another icon is out of place
+    @Test func everyOtherIconIsComparedToo() async {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        var follows = false
+        let mover = TopRowMover(
+            store: MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { true },
+            read: {
+                var current = bar
+                current.table = fake.values ?? [:]
+                // 指定的都收起了，但 C 和 D 的次序和表相反。
+                if !follows, current.table != bar.table {
+                    current.table[FakeBar.entry("C")] = current.table[FakeBar.entry("D")].map { $0 + 0.1 }
+                }
+                return current.items
+            }, pause: {})
+        var pending: TopRowMover.Pending?
+        #expect(await mover.apply(selection("A", "B", "E"), pending: &pending) == .outOfPlace(1))
+        #expect(await mover.apply(selection("A", "B", "E"), pending: &pending) == .outOfPlace(1))
+        // 沒有要寫入的內容時也要核對。
+        #expect(await mover.apply(selection("E", "B", "A")) == .outOfPlace(1))
+        follows = true
+        #expect(await mover.apply(selection("A", "B", "E"), pending: &pending) == .unchanged)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / kept icons are reported once the order is confirmed
+    @Test func keptIconsAreReportedAfterALateConfirmation() async {
+        var bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        #expect(await mover(fake, bar, store: store).apply(selection("A", "B", "E")) == .moved)
+        bar.table = fake.values ?? [:]
+        fake.values = bar.renumbered(moving: "A", behind: nil)
+        var pending: TopRowMover.Pending?
+        let blind = TopRowMover(store: store, isAllowed: { true }, read: { nil }, pause: {})
+        #expect(await blind.apply(RowArrangement(), pending: &pending) == .unconfirmed)
+        #expect(await mover(fake, bar, store: store).apply(RowArrangement(), pending: &pending) == .kept(1))
+        #expect(pending == nil)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / an assigned icon disappears while it is confirmed
+    @Test func theSameReadingHasToShowEveryAssignedIcon() async {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        var pending: TopRowMover.Pending?
+        #expect(await mover(fake, bar, store: store).apply(selection("A", "B", "E"), pending: &pending) == .moved)
+        // 第一次讀取還看得到 A，之後就不見了。
+        pending = .init(expected: [FakeBar.key("A")])
+        var reads = 0
+        let fading = TopRowMover(
+            store: store, isAllowed: { true },
+            read: {
+                reads += 1
+                var current = bar
+                current.table = fake.values ?? [:]
+                return current.items.filter { reads == 1 || $0.rowKey != FakeBar.key("A") }
+            }, pause: {})
+        #expect(
+            await fading.apply(selection("A", "B", "E"), pending: &pending)
+                == .left(0, unlisted: [FakeBar.key("A")]))
+        #expect(pending != nil)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / a restore that wrote only a part
+    @Test func aPartialRestoreIsStillCompared() async throws {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        #expect(await mover(fake, bar, store: store).apply(selection("A", "B", "E")) == .moved)
+        fake.acceptsOnly = [FakeBar.entry("A")]
+        var pending: TopRowMover.Pending?
+        #expect(
+            await mover(fake, bar, store: store).apply(RowArrangement(), pending: &pending) == .needsAccess)
+        #expect(pending != nil)
+        fake.acceptsOnly = nil
+        #expect(await mover(fake, bar, store: store).apply(RowArrangement(), pending: &pending) == .restored)
+        #expect(fake.values == bar.table)
+    }
+
+    @Test func equalNumbersAreInPlaceInEitherOrder() {
+        var bar = bar(room: 500)
+        bar.table[FakeBar.entry("B")] = 10
+        let items = bar.items
+        #expect(MenuOrder.outOfPlace(items, in: bar.table) == 0)
+        bar.table[FakeBar.entry("C")] = 5
+        #expect(MenuOrder.outOfPlace(items, in: bar.table) == 1)
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / nothing was written before
+    @Test func aFailureBeforeWritingDoesNotAskForTheFile() async {
+        let bar = bar()
+        let fake = FakeTable(bar.table)
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        var pending: TopRowMover.Pending?
+        let blind = TopRowMover(store: store, isAllowed: { false }, read: { nil }, pause: {})
+        #expect(await blind.apply(selection("D"), pending: &pending) == .unavailable)
+        let mover = mover(fake, bar, allowed: false, store: store)
+        #expect(await mover.apply(selection("D"), pending: &pending) == .unchanged)
+        #expect(await mover.apply(RowArrangement(), pending: &pending) == .unchanged)
+    }
+
+    // spectra-scenario: top-row-order / a restored order is confirmed / a selection leaves another icon behind
+    @Test func anIconTakenOutOfTheSelectionGoesBack() async {
+        var bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let mover = mover(fake, bar)
+        #expect(await mover.apply(selection("A", "B", "E")) == .moved)
+        bar.table = fake.values ?? [:]
+        fake.values = bar.renumbered()
+        #expect(await mover.apply(selection("B", "E")) == .moved)
+        #expect(FakeBar.order(["A", "C", "D", "F"], in: fake.values ?? [:]) == "A C D F")
+    }
+
     @Test func reportsAMenuBarThatCannotBeRead() async {
         let fake = FakeTable(bar().table)
         let mover = TopRowMover(
@@ -159,9 +360,10 @@ struct TopRowMoverTests {
                 return current.items.filter { !moved || $0.rowKey != FakeBar.key("A") }
             }, pause: {})
         let a: Set = [FakeBar.key("A")]
-        #expect(await mover.apply(selection("A", "B", "E")) == .left(0, unlisted: a))
+        var pending: TopRowMover.Pending?
+        #expect(await mover.apply(selection("A", "B", "E"), pending: &pending) == .left(0, unlisted: a))
         // 仍然不在清單中，再套用一次也不算完成。
-        #expect(await mover.apply(selection("A", "B", "E"), awaiting: a) == .left(0, unlisted: a))
+        #expect(await mover.apply(selection("A", "B", "E"), pending: &pending) == .left(0, unlisted: a))
     }
 
     // spectra-scenario: top-row-order / a selection is applied / a collapsed icon is no longer listed
@@ -178,9 +380,11 @@ struct TopRowMoverTests {
                 return current.items.filter { isBack || !moved || $0.rowKey != FakeBar.key("E") }
             }, pause: {})
         let e: Set = [FakeBar.key("E")]
-        #expect(await mover.apply(selection("A", "E")) == .left(0, unlisted: e))
+        var pending: TopRowMover.Pending?
+        #expect(await mover.apply(selection("A", "E"), pending: &pending) == .left(0, unlisted: e))
         isBack = true
-        #expect(await mover.apply(selection("A", "E"), awaiting: e) == .unchanged)
+        #expect(await mover.apply(selection("A", "E"), pending: &pending) == .unchanged)
+        #expect(pending == nil)
     }
 
     // spectra-scenario: top-row-order / a selection is applied / nothing is collapsed
@@ -204,9 +408,10 @@ struct TopRowMoverTests {
             // 這個視窗沒有讀到任何螢幕。
             #expect(editor.displayID == nil)
             let saved = ArrangementStore(file: scratchFile())
-            #expect(await editor.apply(to: saved, saved: { _ in }) == restores)
+            // 順序還原了，但讀不到選單列就無法核對，視窗要留著說明。
+            #expect(await !editor.apply(to: saved, saved: { _ in }))
             #expect(fake.values == ["A": restores ? 10 : 25])
-            #expect(restores || editor.message != nil)
+            #expect(editor.message?.contains(restores ? "無法確認" : "沒有調整") == true)
         }
     }
 

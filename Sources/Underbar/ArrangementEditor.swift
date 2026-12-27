@@ -72,8 +72,8 @@ final class ArrangementEditorModel {
     private var orderRecord: OrderRecord?
     /// 上次套用沒有完成，同一份排列可以再套用。
     private var isUnfinished = false
-    /// 上次套用後不在清單中的圖示。
-    private var unlisted = Set<RowKey>()
+    /// 已經寫入，但還沒有在選單列上確認。
+    private var pending: TopRowMover.Pending?
     /// 圖示可能排不下、macOS 沒有列出的 App。
     var unlistedApps = UnlistedApps.Result.found([])
     private let isAllowed: @MainActor (MenuOrderStore) -> Bool
@@ -330,9 +330,16 @@ final class ArrangementEditorModel {
                 }
                 return snapshot.items
             })
-        let outcome = await mover.apply(draft, awaiting: unlisted)
+        // 套用期間視窗不接受其他變更，所以不會有別人同時修改。
+        var written = pending
+        let outcome = await mover.apply(draft, pending: &written)
+        pending = written
         orderRecord = Self.record(of: order)
-        if case .left = outcome { await reload(on: displayID) }
+        // 寫過而視窗還開著時，顯示的位置要和選單列一致。
+        switch outcome {
+        case .left, .kept: await reload(on: displayID)
+        default: if written != nil { await reload(on: displayID) }
+        }
         return report(outcome)
     }
 
@@ -341,12 +348,16 @@ final class ArrangementEditorModel {
         switch outcome {
         case .unchanged, .moved, .restored:
             isUnfinished = false
-            unlisted = []
             return true
+        case .kept(let count):
+            isUnfinished = false
+            message = String(localized: "已套用。有 \(count) 個圖示放不回原位，維持目前的位置。可能是上次套用後又被移到別處。")
+            return false
+        case .outOfPlace(let count):
+            message = String(localized: "有 \(count) 個圖示的位置和設定的順序不一致。請再按一次「套用」確認，必要時登出再登入。")
         case .needsAccess:
             askingAccess = true
         case .left(let count, let unlisted):
-            self.unlisted = unlisted
             var lines = [String]()
             if count > 0 {
                 lines.append(String(localized: "還有 \(count) 個留在上排。可能是空位還夠，或無法確定怎麼移動它。"))
@@ -358,7 +369,7 @@ final class ArrangementEditorModel {
         case .notFollowed(let count):
             message = String(localized: "已寫入新順序，但選單列沒有變化，還有 \(count) 個在上排。可能要登出再登入。")
         case .unconfirmed:
-            message = String(localized: "已寫入新順序，但讀不到選單列。請按「重新讀取」確認結果。")
+            message = String(localized: "無法確認結果，因為讀不到選單列或順序檔。請按「重新讀取」，再套用一次。")
         case .busy:
             message = String(localized: "其他程式正在更動順序，上排沒有調整。請稍後再套用。")
         case .unavailable:

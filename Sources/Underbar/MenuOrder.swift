@@ -164,6 +164,17 @@ enum MenuOrder {
             .compactMap(\.rowKey)
     }
 
+    /// 選單列上有幾個 App 圖示的次序和順序表不同。對不到項目的圖示無法核對，不計算。
+    static func outOfPlace(_ items: [StatusItem], in table: [String: Double]) -> Int {
+        let names = entries(items, in: table)
+        let row = rightToLeft(items.filter { !$0.isOverflow }) + collapsed(items)
+        let known = row.filter { $0.appSource != nil }.compactMap { names[$0.id] }
+        // 數字相同時，哪一個在右邊都符合。
+        let sorted = known.indices.sorted { (table[known[$0]] ?? 0, $0) < (table[known[$1]] ?? 0, $1) }
+        let rank = Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($1, Double($0)) })
+        return known.count - Sequences.longestIncreasing(known.indices.compactMap { rank[$0] }).count
+    }
+
     // MARK: - 排列
 
     /// 回傳需要改寫的項目。由右到左是：未指定的上排、未指定的收起圖示、最寬的指定圖示、其餘指定圖示。
@@ -215,10 +226,13 @@ enum MenuOrder {
         let ceiling = others.filter { $0 > last }.min()
 
         let values = sequence.map(\.value)
-        let kept = longestIncreasing(values) { index in
-            values[index] > floor && (index > boundary || values[index] < limit)
-                && (ceiling.map { values[index] < $0 } ?? true)
-        }
+        // 這些圖示已經符合新順序，數字不必改。
+        let kept = Sequences.longestIncreasing(
+            values,
+            where: { index in
+                values[index] > floor && (index > boundary || values[index] < limit)
+                    && (ceiling.map { values[index] < $0 } ?? true)
+            })
         guard
             let result = filled(
                 values, keeping: kept, others: Array(others) + (limit.isFinite ? [limit] : []),
@@ -296,27 +310,6 @@ enum MenuOrder {
                 previous = result[index]
             }
             start = end
-        }
-        return result
-    }
-
-    /// 最長的遞增子序列。這些圖示已經符合新順序，數字不必改。
-    private static func longestIncreasing(_ values: [Double], where usable: (Int) -> Bool) -> Set<Int> {
-        var length = [Int](repeating: 0, count: values.count)
-        var previous = [Int?](repeating: nil, count: values.count)
-        for index in values.indices where usable(index) {
-            length[index] = 1
-            for earlier in 0..<index
-            where length[earlier] > 0 && values[earlier] < values[index] && length[earlier] + 1 > length[index] {
-                length[index] = length[earlier] + 1
-                previous[index] = earlier
-            }
-        }
-        var result = Set<Int>()
-        var cursor = values.indices.filter { length[$0] > 0 }.max { length[$0] < length[$1] }
-        while let index = cursor {
-            result.insert(index)
-            cursor = previous[index]
         }
         return result
     }
