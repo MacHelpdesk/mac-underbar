@@ -239,10 +239,17 @@ final class ArrangementEditorModel {
     /// 只為了找出沒列出的 App 而選取順序檔。不改變上排。
     func selectOrderFile() async {
         guard let order else { return }
-        switch MenuOrderAccess.request(order) {
+        let choice = MenuOrderAccess.request(order)
+        switch choice {
         case .cancelled: return
         case .otherFile: message = String(localized: "選到的不是 com.apple.MenuBar.plist，無法找出排不下的圖示。")
-        case .granted, .once: await refresh(on: displayID)
+        case .granted, .once:
+            await refresh(on: displayID)
+            if unlistedApps == .needsFile {
+                message = String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。")
+            } else if choice == .once {
+                message = String(localized: "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。")
+            }
         }
     }
 
@@ -574,7 +581,7 @@ private struct UnlistedAppsRow: View {
             HStack(spacing: 9) {
                 Text("少了圖示？macOS 不會列出排不下的圖示。").foregroundStyle(.secondary)
                 Button("找出是哪些 App…") { Task { await editor.selectOrderFile() } }
-                    .help("在檔案面板選取 com.apple.MenuBar.plist。Underbar 只讀取圖示的順序，不會因此改變選單列")
+                    .help("在檔案面板選取 com.apple.MenuBar.plist。這裡只讀取順序，不會改變選單列。之後按「套用」調整上排時，不會再請你選取")
                     .disabled(editor.loading)
             }
             .controlSize(.small)
