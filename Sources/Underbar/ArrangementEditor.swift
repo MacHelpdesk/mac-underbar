@@ -72,6 +72,9 @@ final class ArrangementEditorModel {
     private var orderRecord: OrderRecord?
     /// 上次套用沒有完成，同一份排列可以再套用。
     private var isUnfinished = false
+    /// 上次套用後不在清單中的圖示。
+    private var unlisted = Set<RowKey>()
+    private let isAllowed: @MainActor (MenuOrderStore) -> Bool
     private(set) var applying = false
     var askingAccess = false
     struct Display: Identifiable {
@@ -108,7 +111,11 @@ final class ArrangementEditorModel {
         return CGPoint(x: max(bottomBounds.minX + 4, min(x, bottomBounds.maxX - 4)), y: bottomBounds.midY)
     }
 
-    init(original: RowArrangement, order: MenuOrderStore? = nil) {
+    init(
+        original: RowArrangement, order: MenuOrderStore? = nil,
+        isAllowed: @escaping @MainActor (MenuOrderStore) -> Bool = { MenuOrderAccess.activate($0) }
+    ) {
+        self.isAllowed = isAllowed
         self.original = original
         self.order = order
         draft = original
@@ -271,17 +278,22 @@ final class ArrangementEditorModel {
     }
 
     private func adjustTopRow() async -> Bool {
-        guard let order, let frame = displays.first(where: { $0.id == displayID })?.frame else { return true }
+        guard let order else { return true }
+        // 還原不需要螢幕。預覽的螢幕不在時，其他調整會說明讀不到選單列。
+        let frame = displays.first { $0.id == displayID }?.frame
         applying = true
         defer { applying = false }
         let reader = reader
+        let isAllowed = isAllowed
         let mover = TopRowMover(
-            store: order, isAllowed: { MenuOrderAccess.activate(order) },
+            store: order, isAllowed: { isAllowed(order) },
             read: {
-                guard let snapshot = await reader.inventory(on: frame), !snapshot.menu.expanded else { return nil }
+                guard let frame, let snapshot = await reader.inventory(on: frame), !snapshot.menu.expanded else {
+                    return nil
+                }
                 return snapshot.items
             })
-        let outcome = await mover.apply(draft)
+        let outcome = await mover.apply(draft, awaiting: unlisted)
         orderRecord = Self.record(of: order)
         if case .left = outcome { await reload(on: displayID) }
         return report(outcome)
@@ -292,16 +304,18 @@ final class ArrangementEditorModel {
         switch outcome {
         case .unchanged, .moved, .restored:
             isUnfinished = false
+            unlisted = []
             return true
         case .needsAccess:
             askingAccess = true
         case .left(let count, let unlisted):
+            self.unlisted = unlisted
             var lines = [String]()
             if count > 0 {
                 lines.append(String(localized: "還有 \(count) 個留在上排。可能是空位還夠，或無法確定怎麼移動它。"))
             }
-            if unlisted > 0 {
-                lines.append(String(localized: "有 \(unlisted) 個暫時不在清單中，無法確認。請按「重新讀取」。"))
+            if !unlisted.isEmpty {
+                lines.append(String(localized: "有 \(unlisted.count) 個暫時不在清單中，無法確認。請按「重新讀取」。"))
             }
             message = lines.joined(separator: "\n")
         case .notFollowed(let count):

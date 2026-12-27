@@ -106,7 +106,7 @@ struct MenuOrderStore {
             throw Failure.changedElsewhere
         }
         guard write(values, over: current) else {
-            try dropUnwritten(original.changes)
+            try settle(keeping: original.changes)
             throw Failure.refused
         }
     }
@@ -116,11 +116,9 @@ struct MenuOrderStore {
         guard !state.changes.isEmpty else { return }
         guard let current = table.read() else { throw Failure.refused }
         let owned = state.changes.filter { current[$0.key] == $0.value.applied }.mapValues(\.previous)
-        guard owned.isEmpty || write(owned, over: current) else { throw Failure.refused }
-        try update {
-            $0.changes = [:]
-            $0.keys = []
-        }
+        if !owned.isEmpty { _ = write(owned, over: current) }
+        try settle()
+        guard try changedKeys() == nil else { throw Failure.refused }
     }
 
     private func write(_ values: [String: Double], over current: [String: Double]) -> Bool {
@@ -128,13 +126,14 @@ struct MenuOrderStore {
         return values.allSatisfy { saved[$0.key] == $0.value }
     }
 
-    /// 只丟掉確定沒有寫進去的紀錄。讀不到順序表就全部留著，之後還能還原。
-    private func dropUnwritten(_ earlier: [String: Change]) throws {
+    /// 表裡仍是 Underbar 存下的數字，才算 Underbar 改的，其餘的紀錄都丟掉。
+    /// 讀不到順序表就全部留著，之後還能還原。
+    private func settle(keeping earlier: [String: Change] = [:]) throws {
         guard let current = table.read() else { return }
         try update { state in
-            state.changes = state.changes.merging(earlier) { new, _ in new }
-            for (entry, change) in state.changes where current[entry] != change.applied {
-                state.changes[entry] = earlier[entry].flatMap { current[entry] == $0.applied ? $0 : nil }
+            for (entry, change) in state.changes.merging(earlier, uniquingKeysWith: { new, _ in new }) {
+                let candidates = [change, earlier[entry]].compactMap { $0 }
+                state.changes[entry] = candidates.first { $0.applied == current[entry] }
             }
             if state.changes.isEmpty { state.keys = [] }
         }

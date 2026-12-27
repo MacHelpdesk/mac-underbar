@@ -166,6 +166,22 @@ struct MenuOrderStoreTests {
         #expect(same.values == ["A": 35])
     }
 
+    // spectra-scenario: top-row-order / the order is restored / a restore that takes only one number
+    @Test func aPartialRestoreSettlesEachEntry() throws {
+        let fake = FakeTable(["A": 10, "B": 20])
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        try store.apply(["A": 25, "B": 35], for: [])
+        fake.acceptsOnly = ["A"]
+        #expect(throws: MenuOrderStore.Failure.refused) { try store.restore() }
+        #expect(fake.values == ["A": 10, "B": 35])
+        // A 已經還原，之後其他程式寫的值就不是 Underbar 的，剛好同一個數字也一樣。
+        fake.acceptsOnly = nil
+        fake.values?["A"] = 25
+        try store.restore()
+        #expect(fake.values == ["A": 25, "B": 20])
+        #expect(!store.hasChanges)
+    }
+
     @Test func aRefusedWriteKeepsTheEarlierRecord() throws {
         let fake = FakeTable(["A": 10])
         let store = MenuOrderStore(table: fake.table, file: scratchFile())

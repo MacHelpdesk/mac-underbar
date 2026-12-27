@@ -48,7 +48,7 @@ struct TopRowMoverTests {
         let fake = FakeTable(bar.table)
         // 未指定的只剩 C 與 D，共 40 點，還放得下一個 20 點的圖示。
         let outcome = await mover(fake, bar).apply(selection("A", "B", "E", "F"))
-        #expect(outcome == .left(1, unlisted: 0))
+        #expect(outcome == .left(1, unlisted: []))
     }
 
     // spectra-scenario: top-row-order / a selection is applied / macOS does not follow
@@ -158,7 +158,56 @@ struct TopRowMoverTests {
                 let moved = current.table != bar.table
                 return current.items.filter { !moved || $0.rowKey != FakeBar.key("A") }
             }, pause: {})
-        #expect(await mover.apply(selection("A", "B", "E")) == .left(0, unlisted: 1))
+        let a: Set = [FakeBar.key("A")]
+        #expect(await mover.apply(selection("A", "B", "E")) == .left(0, unlisted: a))
+        // 仍然不在清單中，再套用一次也不算完成。
+        #expect(await mover.apply(selection("A", "B", "E"), awaiting: a) == .left(0, unlisted: a))
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / a collapsed icon is no longer listed
+    @Test func aCollapsedIconThatDisappearedIsReported() async {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        var isBack = false
+        let mover = TopRowMover(
+            store: MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { true },
+            read: {
+                var current = bar
+                current.table = fake.values ?? [:]
+                let moved = current.table != bar.table
+                return current.items.filter { isBack || !moved || $0.rowKey != FakeBar.key("E") }
+            }, pause: {})
+        let e: Set = [FakeBar.key("E")]
+        #expect(await mover.apply(selection("A", "E")) == .left(0, unlisted: e))
+        isBack = true
+        #expect(await mover.apply(selection("A", "E"), awaiting: e) == .unchanged)
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / nothing is collapsed
+    @Test func doesNotAskForTheFileWhenNothingIsCollapsed() async {
+        let bar = bar(room: 500)
+        let fake = FakeTable(bar.table)
+        #expect(await mover(fake, bar, allowed: false).apply(selection("A")) == .left(1, unlisted: []))
+        #expect(fake.writes == 0)
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / the previewed display is gone
+    @Test func restoresWithoutThePreviewedDisplay() async throws {
+        let fake = FakeTable(["A": 10])
+        let file = scratchFile()
+        let store = MenuOrderStore(table: fake.table, file: file)
+        try store.apply(["A": 25], for: [FakeBar.key("A")], basis: ["A": 10])
+        for (draft, restores) in [(selection("A"), false), (RowArrangement(), true)] {
+            let editor = ArrangementEditorModel(original: RowArrangement(), order: store, isAllowed: { _ in true })
+            editor.populate([])
+            editor.draft = draft
+            // 這個視窗沒有讀到任何螢幕。
+            #expect(editor.displayID == nil)
+            let saved = ArrangementStore(file: scratchFile())
+            #expect(await editor.apply(to: saved, saved: { _ in }) == restores)
+            #expect(fake.values == ["A": restores ? 10 : 25])
+            #expect(restores || editor.message != nil)
+        }
     }
 
     @Test func computesAgainWhenTheTableChanges() async {
@@ -244,7 +293,7 @@ struct TopRowMoverTests {
         // A 不在清單中，無法確認它有沒有離開上排。
         editor.populate([hidden])
         #expect(!editor.canApply)
-        #expect(!editor.report(.left(0, unlisted: 1)))
+        #expect(!editor.report(.left(0, unlisted: [FakeBar.key("A")])))
         #expect(editor.canApply && editor.message?.contains("留在上排") == false)
         #expect(editor.report(.moved))
         #expect(!editor.canApply)
