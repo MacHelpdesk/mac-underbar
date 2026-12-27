@@ -5,13 +5,18 @@ import SwiftUI
 final class WelcomeModel {
     let spacing: SpacingSettings
     let arrangementStore: ArrangementStore
+    let orderStore: MenuOrderStore
     var arrangement: RowArrangement
     var authorized = false
     var loginStatus = SMAppService.mainApp.status
     var loginError = false
 
-    init(spacing: SpacingSettings = SpacingSettings(), arrangementStore: ArrangementStore = ArrangementStore()) {
+    init(
+        spacing: SpacingSettings = SpacingSettings(), arrangementStore: ArrangementStore = ArrangementStore(),
+        orderStore: MenuOrderStore = MenuOrderStore()
+    ) {
         self.spacing = spacing
+        self.orderStore = orderStore
         self.arrangementStore = arrangementStore
         self.arrangement = (try? arrangementStore.load()) ?? RowArrangement()
     }
@@ -77,11 +82,12 @@ struct Welcome: View {
                     }
                 }
                 .sheet(isPresented: $arranging) {
-                    ArrangementEditor(original: model.arrangement, store: model.arrangementStore) { updated in
+                    ArrangementEditor(
+                        original: model.arrangement, store: model.arrangementStore, order: model.orderStore
+                    ) { updated in
                         model.arrangement = updated
                         settingsChanged()
-                        arranging = false
-                    } onCancel: {
+                    } onClose: {
                         arranging = false
                     }
                 }

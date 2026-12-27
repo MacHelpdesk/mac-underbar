@@ -40,7 +40,7 @@ struct CatalogIcon: Identifiable {
     }
 }
 
-/// 拖曳只在設定視窗內傳遞，不更動系統選單列，也不使用剪貼簿。
+/// 拖曳只在設定視窗內傳遞，不使用剪貼簿。按「套用」才會更動選單列。
 struct IconDrag: Equatable {
     let id: UUID
 }
@@ -64,6 +64,15 @@ final class ArrangementEditorModel {
     var message: String?
     var hint: String?
     private let reader = MenuAccess()
+    private let order: MenuOrderStore?
+    /// 套用時一起把指定的圖示移出上排。
+    var movesTop: Bool
+    private var savedMovesTop: Bool
+    private var orderChanged: Bool
+    /// 這份排列已經試過，macOS 仍把部分圖示留在上排。內容沒變就不必再試。
+    private var settled: RowArrangement?
+    private(set) var applying = false
+    var askingAccess = false
     struct Display: Identifiable {
         let id: CGDirectDisplayID
         let name: String
@@ -98,9 +107,13 @@ final class ArrangementEditorModel {
         return CGPoint(x: max(bottomBounds.minX + 4, min(x, bottomBounds.maxX - 4)), y: bottomBounds.midY)
     }
 
-    init(original: RowArrangement) {
+    init(original: RowArrangement, order: MenuOrderStore? = nil) {
         self.original = original
+        self.order = order
         draft = original
+        movesTop = order?.enabled ?? false
+        savedMovesTop = order?.enabled ?? false
+        orderChanged = order?.hasChanges ?? false
     }
 
     /// 系統分組供還原使用。排列視窗只在一個區域顯示每個圖示。
@@ -128,6 +141,14 @@ final class ArrangementEditorModel {
         return CGFloat(rows * 41 + 8)
     }
     var changed: Bool { draft != original }
+    var adjustsTop: Bool { movesTop && draft.usesSelection }
+    /// 排列沒有變更時，只要上排還沒跟上，仍然可以再套用一次。
+    var canApply: Bool {
+        guard loaded, !loading, !applying else { return false }
+        if changed || movesTop != savedMovesTop { return true }
+        guard adjustsTop else { return orderChanged }
+        return draft != settled && bottom.contains { $0.staysOnTop && ($0.key.map(MenuOrder.canMove) ?? false) }
+    }
     var missingCount: Int { bottom.filter(\.unavailable).count }
     var onTopCount: Int { bottom.filter(\.staysOnTop).count }
     var liveCount: Int { bottom.count - missingCount - onTopCount }
@@ -219,6 +240,82 @@ final class ArrangementEditorModel {
         hint = nil
     }
 
+    /// 先儲存下排，再調整上排。全部完成才回傳 true，否則視窗留著說明原因。
+    func apply(to store: ArrangementStore, saved: (RowArrangement) -> Void) async -> Bool {
+        guard canApply, save(to: store) else { return false }
+        saved(draft)
+        guard let order else { return true }
+        do {
+            if movesTop != savedMovesTop { try order.setEnabled(movesTop) }
+            savedMovesTop = movesTop
+        } catch {
+            message = String(localized: "無法儲存上排的設定。下排已儲存。")
+            return false
+        }
+        return await adjustTopRow()
+    }
+
+    private func adjustTopRow() async -> Bool {
+        guard let order, let frame = displays.first(where: { $0.id == displayID })?.frame else { return true }
+        applying = true
+        defer { applying = false }
+        MenuOrderAccess.activate(order)
+        let reader = reader
+        let mover = TopRowMover(store: order) {
+            guard let snapshot = await reader.inventory(on: frame), !snapshot.menu.expanded else { return nil }
+            return snapshot.items
+        }
+        let outcome = await mover.apply(draft)
+        orderChanged = order.hasChanges
+        switch outcome {
+        case .unchanged, .moved, .restored:
+            return true
+        case .needsAccess:
+            askingAccess = true
+        case .left(let count):
+            settled = draft
+            await refresh(on: displayID)
+            message = String(localized: "還有 \(count) 個留在上排。可能是空位還夠，或對不到它的順序紀錄。")
+        case .notFollowed:
+            settled = draft
+            message = String(localized: "已寫入新順序，但選單列沒有變化。可能要登出再登入才會生效。")
+        case .unavailable:
+            message = String(localized: "讀不到選單列或還原紀錄，上排沒有調整。下排已儲存。")
+        }
+        return false
+    }
+
+    /// 使用者親自在檔案面板選取順序檔，之後不必再選。
+    func grantAccess() async -> Bool {
+        guard let order else { return false }
+        switch MenuOrderAccess.request(order) {
+        case .cancelled:
+            message = String(localized: "上排沒有調整。下排已儲存。")
+            return false
+        case .otherFile:
+            message = String(localized: "選到的不是 com.apple.MenuBar.plist，上排沒有調整。")
+            return false
+        case .granted:
+            if await adjustTopRow() { return true }
+            if askingAccess {
+                askingAccess = false
+                message = String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再套用一次。")
+            }
+            return false
+        }
+    }
+
+    /// 不再調整上排，只保留下排的設定。
+    func declineAccess() -> Bool {
+        movesTop = false
+        guard let order, (try? order.setEnabled(false)) != nil else {
+            message = String(localized: "無法儲存上排的設定。下排已儲存。")
+            return false
+        }
+        savedMovesTop = false
+        return true
+    }
+
     func save(to store: ArrangementStore) -> Bool {
         do {
             try store.save(draft, replacing: original)
@@ -238,40 +335,58 @@ struct ArrangementEditor: View {
     @State private var editor: ArrangementEditorModel
     let store: ArrangementStore
     let onSave: (RowArrangement) -> Void
-    let onCancel: () -> Void
+    let onClose: () -> Void
 
     init(
-        original: RowArrangement, store: ArrangementStore, onSave: @escaping (RowArrangement) -> Void,
-        onCancel: @escaping () -> Void
+        original: RowArrangement, store: ArrangementStore, order: MenuOrderStore,
+        onSave: @escaping (RowArrangement) -> Void, onClose: @escaping () -> Void
     ) {
-        _editor = State(initialValue: ArrangementEditorModel(original: original))
+        _editor = State(initialValue: ArrangementEditorModel(original: original, order: order))
         self.store = store
         self.onSave = onSave
-        self.onCancel = onCancel
+        self.onClose = onClose
     }
 
     var body: some View {
         VStack(spacing: 18) {
             ArrangementBoard(editor: editor)
             Divider()
-            HStack {
+            HStack(spacing: 14) {
                 Button("還原預設") {
                     editor.clearSelection()
                     editor.draft = RowArrangement()
                 }
                 .disabled(editor.draft == RowArrangement())
+                .help("恢復預設的下排，並把上排的順序還原。按「套用」後才生效")
+                Toggle("上排一起調整", isOn: $editor.movesTop)
+                    .toggleStyle(.checkbox)
+                    .disabled(!editor.draft.usesSelection)
+                    .help("套用時改變 macOS 的圖示順序，讓指定到下排的圖示離開上排")
                 Spacer()
-                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
+                if editor.applying { ProgressView().controlSize(.small) }
+                Button("取消", action: onClose).keyboardShortcut(.cancelAction)
                 Button("套用") {
-                    if editor.save(to: store) { onSave(editor.draft) }
+                    Task { if await editor.apply(to: store, saved: onSave) { onClose() } }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!editor.loaded || editor.loading || !editor.changed)
+                .disabled(!editor.canApply)
             }
+            .disabled(editor.applying)
         }
         .padding(24)
         .frame(width: 750)
         .task { await editor.refresh() }
+        .alert("讓 Underbar 調整上排的順序", isPresented: $editor.askingAccess) {
+            Button("選取檔案…") {
+                Task { if await editor.grantAccess() { onClose() } }
+            }
+            Button("只套用下排") {
+                if editor.declineAccess() { onClose() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("下排已儲存。\nmacOS 把圖示順序存在受保護的檔案裡，要由你選取一次，Underbar 才能更動。請在下一個視窗選取 com.apple.MenuBar.plist，再按「允許」。\nUnderbar 只改圖示的順序，並保留原值供還原。")
+        }
     }
 }
 
@@ -406,7 +521,8 @@ private struct ArrangementHelp: View {
                     Text("「上排以外全部」會在下排補齊目前狀態列沒顯示的按鈕。即使其他螢幕看得到，這裡也會保留。自選清單的 ↑ 表示這個按鈕目前在上排。")
                     Text("點雙箭頭會往左展開 macOS 收起的全部圖示，包含已放進下排的。")
                     Text("調整原圖示").font(.headline)
-                    Text("要改變上排的順序，請按住 ⌘ 在螢幕上方的選單列內左右拖移圖示，再點「重新讀取」。")
+                    Text("勾選「上排一起調整」再套用，指定的圖示會移到雙箭頭收起的那一側。上排仍有空位時，macOS 可能會留下幾個。")
+                    Text("要自己改變上排的順序，請按住 ⌘ 在螢幕上方的選單列內左右拖移圖示，再點「重新讀取」。")
                 }
                 .frame(width: 288, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -736,7 +852,9 @@ private struct ArrangementNote: View {
             } else if editor.missingCount > 0 {
                 Text("目前找不到 \(editor.missingCount) 個指定項目。位置會保留。")
             } else {
-                if editor.onTopCount > 0 {
+                if editor.onTopCount > 0 && editor.adjustsTop {
+                    Text("↑ 的圖示還在上排。按「套用」會移到雙箭頭收起的那一側。")
+                } else if editor.onTopCount > 0 {
                     Text("↑ 表示此螢幕的上排仍看得到。macOS 收起後，圖示就會出現在下排。")
                 } else {
                     Text("點雙箭頭會往左展開 macOS 收起的全部圖示，包含已放進下排的。")

@@ -9,6 +9,9 @@ struct StatusItem: Identifiable, Sendable {
     var isOverflow = true
     var rowKey: RowKey?
     var nativeX: CGFloat = 0
+    var width: CGFloat = 0
+    /// 在目前螢幕的清單裡由左數來的位置。只有其他螢幕列出這個項目時是 nil。
+    var place: Int?
 
     /// 每次點按仍使用新取得的 UUID。穩定識別碼只用來選取、排序這次找到的項目。
     static func numbered(_ items: [StatusItem], sources: [pid_t: String]) -> [StatusItem] {
@@ -145,7 +148,8 @@ actor MenuAccess {
                 id: UUID(), pid: pid,
                 systemIdentifier: isSystem ? button.string(kAXIdentifierAttribute) : nil,
                 label: isSystem ? button.string(kAXDescriptionAttribute) : nil,
-                isOverflow: host.menu.isOverflowItem(rect), nativeX: rect.minX)
+                isOverflow: host.menu.isOverflowItem(rect), nativeX: rect.minX, width: rect.width,
+                place: items.count)
             if !isSystem, sources[pid] == nil {
                 guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { continue }
                 sources[pid] = app.bundleIdentifier
