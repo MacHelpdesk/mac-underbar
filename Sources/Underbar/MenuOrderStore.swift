@@ -8,6 +8,9 @@ struct MenuOrderTable {
         path: "Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar.plist")
 
     let read: () -> [String: Double]?
+    /// 只讀磁碟上的檔案，略過不是數字的項目，所以不能用來改寫。
+    /// `read` 會先同步，也會送出這個程式先前沒寫成功的變更。
+    var saved: () -> [String: Double]? = { nil }
     /// 回傳系統是否接受。接受之後仍要重讀，才能確定內容。
     let write: ([String: Double]) -> Bool
 
@@ -28,6 +31,11 @@ struct MenuOrderTable {
                     !table.isEmpty, table.values.allSatisfy(\.isFinite)
                 else { return nil }
                 return table
+            },
+            saved: {
+                let content = NSDictionary(contentsOf: file)?[name] as? [String: Any]
+                let table = content?.compactMapValues { $0 as? Double }.filter(\.value.isFinite)
+                return table?.isEmpty == false ? table : nil
             },
             write: { table in
                 CFPreferencesSetValue(key, table as CFDictionary, domain, user, host)
@@ -187,13 +195,13 @@ enum MenuOrderAccess {
     /// `once`：這次可以使用，但授權沒有存下來。
     enum Choice { case granted, once, cancelled, otherFile }
 
-    static func request(_ store: MenuOrderStore) -> Choice {
+    static func request(_ store: MenuOrderStore, note: String = "") -> Choice {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.propertyList]
         panel.directoryURL = MenuOrderTable.file.deletingLastPathComponent()
-        panel.message = String(localized: "請選取 com.apple.MenuBar.plist，再按「允許」。")
+        panel.message = String(localized: "請選取 com.apple.MenuBar.plist，再按「允許」。") + note
         panel.prompt = String(localized: "允許")
         guard panel.runModal() == .OK, let url = panel.url else { return .cancelled }
         guard url.standardizedFileURL == MenuOrderTable.file.standardizedFileURL else { return .otherFile }

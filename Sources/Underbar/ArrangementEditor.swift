@@ -59,7 +59,7 @@ final class ArrangementEditorModel {
     var draft: RowArrangement
     private(set) var inventory = [CatalogIcon]()
     private var catalog = [RowKey: CatalogIcon]()
-    private(set) var loading = false
+    var loading = false
     private(set) var loaded = false
     var message: String?
     var hint: String?
@@ -74,6 +74,8 @@ final class ArrangementEditorModel {
     private var isUnfinished = false
     /// 上次套用後不在清單中的圖示。
     private var unlisted = Set<RowKey>()
+    /// 圖示可能排不下、macOS 沒有列出的 App。
+    var unlistedApps = UnlistedApps.Result.found([])
     private let isAllowed: @MainActor (MenuOrderStore) -> Bool
     private(set) var applying = false
     var askingAccess = false
@@ -190,13 +192,15 @@ final class ArrangementEditorModel {
         await reload(on: selected)
     }
 
-    private func reload(on selected: CGDirectDisplayID?) async {
-        guard !loading else { return }
+    /// 有沒有讀成。沒有讀成時，`message` 會說明原因，先前的內容不變。
+    @discardableResult
+    private func reload(on selected: CGDirectDisplayID?) async -> Bool {
+        guard !loading else { return false }
         loading = true
         defer { loading = false }
         guard AXIsProcessTrusted(), let primary = NSScreen.screens.first else {
             message = String(localized: "請先允許輔助使用，再重新讀取。")
-            return
+            return false
         }
         displays = NSScreen.screens.enumerated().compactMap { index, screen in
             guard
@@ -213,20 +217,53 @@ final class ArrangementEditorModel {
         guard let display = displays.first(where: { $0.id == (selected ?? displayID ?? current) }) ?? displays.first
         else {
             message = String(localized: "找不到螢幕，請重新讀取。")
-            return
+            return false
         }
         guard let snapshot = await reader.inventory(on: display.frame), !Task.isCancelled else {
             message = String(localized: "請讓該螢幕的選單列顯示，再重新讀取。")
-            return
+            return false
         }
         guard !snapshot.menu.expanded else {
             message = String(localized: "請先收起左側圖示，再重新讀取。")
-            return
+            return false
         }
         displayID = display.id
         let left = snapshot.items.filter(\.isOverflow)
         let top = snapshot.items.filter { !$0.isOverflow }.sorted { $0.nativeX < $1.nativeX }
         populate((left + top).map(CatalogIcon.init(item:)))
+        if let order {
+            unlistedApps = UnlistedApps.look(
+                for: snapshot.items, isAllowed: { isAllowed(order) }, table: order.table.saved,
+                running: { UnlistedApps.running })
+        }
+        return true
+    }
+
+    /// 為了找出沒列出的 App 而選取順序檔。不改變上排，但之後調整上排會使用同一個授權。
+    func selectOrderFile() async {
+        guard let order else { return }
+        let choice = MenuOrderAccess.request(
+            order, note: String(localized: "現在只讀取順序，不會改變選單列。之後調整上排也會使用這個授權。"))
+        await selectedOrderFile(choice) { await reload(on: displayID) }
+    }
+
+    /// `read` 回傳有沒有讀成。沒有讀成時，它會說明原因。
+    func selectedOrderFile(_ choice: MenuOrderAccess.Choice, read: () async -> Bool) async {
+        switch choice {
+        case .cancelled: return
+        case .otherFile: message = String(localized: "選到的不是 com.apple.MenuBar.plist，無法找出排不下的圖示。")
+        case .granted, .once:
+            while loading {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
+            guard await read() else { return }
+            // 重新讀取本身可能也有要說明的事，不能蓋掉。
+            if unlistedApps == .needsFile {
+                message = (message ?? "") + String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。")
+            } else if choice == .once {
+                message = (message ?? "") + String(localized: "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。")
+            }
+        }
     }
 
     func toggle(_ icon: CatalogIcon) {
@@ -463,6 +500,7 @@ struct ArrangementBoard: View {
             } action: {
                 editor.sourceBounds = $0
             }
+            UnlistedAppsRow(editor: editor)
             BottomGroup(editor: editor)
             ArrangementNote(editor: editor)
         }
@@ -544,6 +582,73 @@ private struct DisplaySummary: View {
     }
 }
 
+/// 排不下的圖示沒有按鈕可用，只說明少了哪些 App。
+private struct UnlistedAppsRow: View {
+    let editor: ArrangementEditorModel
+
+    @State private var explains = false
+
+    var body: some View {
+        if let row = editor.unlistedApps.row {
+            HStack(spacing: 9) {
+                Text(verbatim: row.text).foregroundStyle(.secondary)
+                switch row.action {
+                case .selectFile:
+                    Button("找出是哪些 App…") { Task { await editor.selectOrderFile() } }
+                case .explain(let apps):
+                    Button("查看是哪些 App") { explains.toggle() }
+                        .popover(isPresented: $explains) { UnlistedAppsHelp(apps: apps) }
+                case nil: EmptyView()
+                }
+            }
+            .controlSize(.small)
+            .font(.callout)
+        }
+    }
+}
+
+private struct UnlistedAppsHelp: View {
+    let apps: [UnlistedApps.App]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("圖示可能排不下的 App").font(.headline)
+            Text("點一下雙箭頭，macOS 會往左展開收起的圖示，但空間有限。排不下的圖示不會展開，macOS 也不會列出，所以下排放不了，Underbar 也點不到。")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(apps, id: \.pid) { app in
+                        Label {
+                            Text(verbatim: app.name)
+                        } icon: {
+                            UnlistedAppIcon(app: app).frame(width: 18, height: 18)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: min(CGFloat(apps.count) * 24, 192))
+            Text("結束有圖示、但暫時用不到的 App，可以空出位置。已經在 App 裡關掉選單列圖示的，也可能出現在這裡。")
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: 288, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .lineSpacing(3)
+        .padding()
+    }
+}
+
+private struct UnlistedAppIcon: View {
+    let app: UnlistedApps.App
+
+    var body: some View {
+        if let image = NSRunningApplication(processIdentifier: app.pid)?.icon {
+            Image(nsImage: image).resizable().scaledToFit()
+        } else {
+            Image(systemName: "app.dashed").resizable().scaledToFit()
+        }
+    }
+}
+
 private struct ArrangementHelp: View {
     @State private var open = false
 
@@ -561,7 +666,7 @@ private struct ArrangementHelp: View {
                     Divider()
                     Text("上排和下排互補").font(.headline)
                     Text("「上排以外全部」會在下排補齊目前狀態列沒顯示的按鈕。即使其他螢幕看得到，這裡也會保留。自選清單的 ↑ 表示這個按鈕目前在上排。")
-                    Text("點雙箭頭會往左展開 macOS 收起的全部圖示，包含已放進下排的。")
+                    Text("點雙箭頭會往左展開 macOS 收起的圖示，包含已放進下排的。排不下的不會展開。")
                     Text("調整原圖示").font(.headline)
                     Text("勾選「上排一起調整」再套用，指定的圖示會移到雙箭頭收起的那一側。上排仍有空位時，macOS 可能會留下幾個。")
                     Text("要自己改變上排的順序，請按住 ⌘ 在螢幕上方的選單列內左右拖移圖示，再點「重新讀取」。")
@@ -899,7 +1004,7 @@ private struct ArrangementNote: View {
                 } else if editor.onTopCount > 0 {
                     Text("↑ 表示此螢幕的上排仍看得到。macOS 收起後，圖示就會出現在下排。")
                 } else {
-                    Text("點雙箭頭會往左展開 macOS 收起的全部圖示，包含已放進下排的。")
+                    Text("點雙箭頭會往左展開 macOS 收起的圖示，包含已放進下排的。排不下的不會展開。")
                 }
             }
         }
