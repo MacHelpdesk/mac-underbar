@@ -137,7 +137,9 @@ struct MenuOrderStoreTests {
         for _ in 0..<500 {
             // 前兩個一定在執行，一個改寫、一個不改寫。
             let names = (0..<Int.random(in: 4...12, using: &random)).map { "I\($0)" }
-            let live = names.indices.filter { $0 < 2 || Int.random(in: 0..<5, using: &random) > 0 }.map { names[$0] }
+            let live = names.indices.filter { $0 < 2 || Int.random(in: 0..<5, using: &random) > 0 }.map {
+                names[$0]
+            }
             let changed = Set(live.filter { $0 == "I0" || ($0 != "I1" && Bool.random(using: &random)) })
             var before = [String: Double]()
             for (index, name) in names.shuffled(using: &random).enumerated() {
@@ -147,7 +149,9 @@ struct MenuOrderStoreTests {
             let store = MenuOrderStore(table: fake.table, file: scratchFile())
             try store.apply(
                 Dictionary(
-                    uniqueKeysWithValues: changed.map { ($0, 1000 + Double.random(in: 0..<100, using: &random)) }),
+                    uniqueKeysWithValues: changed.sorted().map {
+                        ($0, 1000 + Double.random(in: 0..<100, using: &random))
+                    }),
                 for: [])
             // 執行中的圖示依目前的次序重新編號，沒有在執行的不變。
             var number = 150.5
@@ -169,7 +173,9 @@ struct MenuOrderStoreTests {
         let store = MenuOrderStore(table: fake.table, file: scratchFile())
         try store.apply(["X": 40], for: [])
         fake.values = ["A": 20, "B": 20, "X": 50]
+        let writes = fake.writes
         #expect(try store.restore() == ["X"])
+        #expect(fake.writes == writes)
         #expect(fake.values == ["A": 20, "B": 20, "X": 50])
         #expect(!store.hasChanges)
     }
@@ -203,6 +209,8 @@ struct MenuOrderStoreTests {
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
         _ = try store.restore()
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path).count == 1)
         let content = try #require(NSDictionary(contentsOf: file))
         #expect(content["before"] == nil && content["after"] == nil)
     }

@@ -57,10 +57,9 @@ enum MenuOrderRestore {
 
     private static func number(between lower: Double, and upper: Double, preferring value: Double) -> Double? {
         let result =
-            if value > lower, value < upper { value }
-            else if lower.isInfinite { upper - 1 }
-            else if upper.isInfinite { lower + 1 }
-            else { lower + (upper - lower) / 2 }
+            if value > lower, value < upper { value } else if lower.isInfinite {
+                min(upper - 1, upper.nextDown)
+            } else if upper.isInfinite { max(lower + 1, lower.nextUp) } else { lower + (upper - lower) / 2 }
         return result.isFinite && result > lower && result < upper ? result : nil
     }
 

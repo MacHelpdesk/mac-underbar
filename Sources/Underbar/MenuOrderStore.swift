@@ -218,9 +218,17 @@ struct MenuOrderStore {
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
-        try PropertyListEncoder().encode(state).write(to: file, options: .atomic)
-        // 內容包含 App 的識別碼，只給這個使用者讀取。
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        // 內容包含 App 的識別碼，所以先寫入只有這個使用者讀得到的檔案，再換上去。
+        let data = try PropertyListEncoder().encode(state)
+        let draft = file.appendingPathExtension(UUID().uuidString)
+        guard
+            FileManager.default.createFile(
+                atPath: draft.path, contents: data, attributes: [.posixPermissions: 0o600]),
+            rename(draft.path, file.path) == 0
+        else {
+            try? FileManager.default.removeItem(at: draft)
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 }
 
