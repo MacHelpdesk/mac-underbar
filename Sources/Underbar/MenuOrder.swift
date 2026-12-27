@@ -164,6 +164,34 @@ enum MenuOrder {
             .compactMap(\.rowKey)
     }
 
+    /// 選單列上有幾個圖示的次序和順序表不同。`known` 是寫入前就對好項目的圖示。
+    /// 只能依 App 核對，同一個 App 的多個圖示之間不分辨。清單會增減，只比較前後都有的 App。
+    static func outOfPlace(_ items: [StatusItem], known: [String: String], in table: [String: Double]) -> Int {
+        let expected = known.filter { table[$0.key] != nil }
+            .sorted { (table[$0.key] ?? 0, $0.key) < (table[$1.key] ?? 0, $1.key) }.map(\.value)
+        let actual = sequence(items).map(\.source)
+        func counts(_ sources: [String]) -> [String: Int] { Dictionary(grouping: sources) { $0 }.mapValues(\.count) }
+        let (wanted, found) = (counts(expected), counts(actual))
+        func numbered(_ sources: [String]) -> [String] {
+            var seen = [String: Int]()
+            return sources.filter { wanted[$0] == found[$0] }.map { source in
+                seen[source, default: 0] += 1
+                return "\(source) \(seen[source] ?? 0)"
+            }
+        }
+        let rank = Dictionary(uniqueKeysWithValues: numbered(actual).enumerated().map { ($1, Double($0)) })
+        let order = numbered(expected).compactMap { rank[$0] }
+        return order.count - Sequences.longestIncreasing(order).count
+    }
+
+    /// 對得到項目的 App 圖示：項目 → 來源。
+    static func known(_ items: [StatusItem], in table: [String: Double]) -> [String: String] {
+        let names = entries(items, in: table)
+        return items.reduce(into: [:]) { result, item in
+            if item.appSource != nil, let name = names[item.id] { result[name] = item.rowKey?.source }
+        }
+    }
+
     // MARK: - 排列
 
     /// 回傳需要改寫的項目。由右到左是：未指定的上排、未指定的收起圖示、最寬的指定圖示、其餘指定圖示。
@@ -215,10 +243,13 @@ enum MenuOrder {
         let ceiling = others.filter { $0 > last }.min()
 
         let values = sequence.map(\.value)
-        let kept = longestIncreasing(values) { index in
-            values[index] > floor && (index > boundary || values[index] < limit)
-                && (ceiling.map { values[index] < $0 } ?? true)
-        }
+        // 這些圖示已經符合新順序，數字不必改。
+        let kept = Sequences.longestIncreasing(
+            values,
+            where: { index in
+                values[index] > floor && (index > boundary || values[index] < limit)
+                    && (ceiling.map { values[index] < $0 } ?? true)
+            })
         guard
             let result = filled(
                 values, keeping: kept, others: Array(others) + (limit.isFinite ? [limit] : []),
@@ -296,27 +327,6 @@ enum MenuOrder {
                 previous = result[index]
             }
             start = end
-        }
-        return result
-    }
-
-    /// 最長的遞增子序列。這些圖示已經符合新順序，數字不必改。
-    private static func longestIncreasing(_ values: [Double], where usable: (Int) -> Bool) -> Set<Int> {
-        var length = [Int](repeating: 0, count: values.count)
-        var previous = [Int?](repeating: nil, count: values.count)
-        for index in values.indices where usable(index) {
-            length[index] = 1
-            for earlier in 0..<index
-            where length[earlier] > 0 && values[earlier] < values[index] && length[earlier] + 1 > length[index] {
-                length[index] = length[earlier] + 1
-                previous[index] = earlier
-            }
-        }
-        var result = Set<Int>()
-        var cursor = values.indices.filter { length[$0] > 0 }.max { length[$0] < length[$1] }
-        while let index = cursor {
-            result.insert(index)
-            cursor = previous[index]
         }
         return result
     }

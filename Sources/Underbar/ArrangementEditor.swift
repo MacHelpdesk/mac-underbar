@@ -332,7 +332,11 @@ final class ArrangementEditorModel {
             })
         let outcome = await mover.apply(draft, awaiting: unlisted)
         orderRecord = Self.record(of: order)
-        if case .left = outcome { await reload(on: displayID) }
+        // 視窗還開著時，顯示的位置要和選單列一致。
+        switch outcome {
+        case .left, .outOfPlace, .restoredExcept, .notFollowed: await reload(on: displayID)
+        default: break
+        }
         return report(outcome)
     }
 
@@ -343,6 +347,13 @@ final class ArrangementEditorModel {
             isUnfinished = false
             unlisted = []
             return true
+        case .restoredExcept(let count):
+            isUnfinished = false
+            unlisted = []
+            message = String(localized: "上排已還原。有 \(count) 個圖示在上次套用後又被移到別處，維持目前的位置。")
+            return false
+        case .outOfPlace(let count):
+            message = String(localized: "已寫入順序，但有 \(count) 個圖示的位置還不一致。請按「重新讀取」確認結果，必要時登出再登入。")
         case .needsAccess:
             askingAccess = true
         case .left(let count, let unlisted):

@@ -5,6 +5,10 @@ import Foundation
 struct TopRowMover {
     enum Outcome: Equatable {
         case unchanged, moved, restored
+        /// 其餘都還原了。這麼多個在上次套用之後又被移到別處，維持目前的位置。
+        case restoredExcept(Int)
+        /// 已寫入順序表，但這麼多個圖示在選單列上的次序和表不同。
+        case outOfPlace(Int)
         /// 還有這麼多個可以移動的指定圖示留在上排，另外這些不在清單中，無法確認。
         case left(Int, unlisted: Set<RowKey>)
         /// 新順序已寫入，但圖示的次序沒有變，這麼多個還在上排。
@@ -28,7 +32,7 @@ struct TopRowMover {
         do { changed = try store.changedKeys() } catch { return .unavailable }
         guard arrangement.usesSelection, store.enabled else {
             guard changed != nil else { return .unchanged }
-            return restore() ?? .restored
+            return await restore(from: await read())
         }
         let assigned = Set(arrangement.keys)
         guard let items = await read() else { return .unavailable }
@@ -38,9 +42,11 @@ struct TopRowMover {
             return unlisted.isEmpty ? .unchanged : .left(0, unlisted: unlisted)
         }
         if changed != nil {
-            if let failure = restore() { return failure }
-            await pause()
-            await pause()
+            // 還原要先反映到選單列，後面的計算才是對的。
+            switch await restore(from: items) {
+            case .restored, .restoredExcept: break
+            case let failure: return failure
+            }
         }
         for attempt in 0..<3 {
             // 順序表變了，圖示的位置也可能變了，所以重算前要重讀。
@@ -56,7 +62,9 @@ struct TopRowMover {
             guard !changes.isEmpty else { return .left(waiting.count, unlisted: []) }
             do {
                 try store.apply(changes, for: arrangement.keys, basis: table)
-                return await confirm(assigned: assigned, before: fresh)
+                return await confirm(
+                    assigned: assigned, before: fresh, known: MenuOrder.known(fresh, in: table),
+                    table: table.merging(changes) { $1 })
             } catch MenuOrderStore.Failure.changedElsewhere {
                 await pause()
             } catch MenuOrderStore.Failure.refused {
@@ -69,22 +77,28 @@ struct TopRowMover {
     }
 
     /// 只有在清單裡看到它已經收起，才算完成。找不到不算，原本就收起的指定圖示也一樣。
-    private func confirm(assigned: Set<RowKey>, before: [StatusItem]) async -> Outcome {
+    /// 其餘圖示的次序也要和表一致。
+    private func confirm(
+        assigned: Set<RowKey>, before: [StatusItem], known: [String: String], table: [String: Double]
+    ) async -> Outcome {
         let waiting = Set(MenuOrder.waiting(before, assigned: assigned).compactMap(\.rowKey))
         let expected = assigned.intersection(listed(before))
         var latest: [StatusItem]?
         // 空位可能由另一個指定的圖示補上，所以每次重算有哪些在上排。
         var onTop = waiting
         var unlisted = Set<RowKey>()
+        var misplaced = 0
         for _ in 0..<5 {
             await pause()
             guard let items = await read() else { continue }
             latest = items
             onTop = Set(MenuOrder.waiting(items, assigned: assigned).compactMap(\.rowKey))
             unlisted = expected.subtracting(listed(items))
-            if onTop.isEmpty, unlisted.isEmpty { return .moved }
+            misplaced = MenuOrder.outOfPlace(items, known: known, in: table)
+            if onTop.isEmpty, unlisted.isEmpty, misplaced == 0 { return .moved }
         }
         guard let latest else { return .unconfirmed }
+        if onTop.isEmpty, unlisted.isEmpty { return .outOfPlace(misplaced) }
         // 清單本身會增減，只比較前後都有的圖示。
         let common = Set(MenuOrder.sequence(before)).intersection(MenuOrder.sequence(latest))
         let isSameOrder =
@@ -98,15 +112,27 @@ struct TopRowMover {
         Set(items.filter { $0.place != nil }.compactMap(\.rowKey))
     }
 
-    private func restore() -> Outcome? {
+    /// 還原之後重讀選單列，每個圖示都在表中的次序上，才算完成。`items` 是還原前的選單列。
+    private func restore(from items: [StatusItem]?) async -> Outcome {
         guard isAllowed() else { return .needsAccess }
+        let known = items.flatMap { items in store.table.read().map { MenuOrder.known(items, in: $0) } }
+        let kept: Int
         do {
-            try store.restore()
-            return nil
+            kept = try store.restore()
         } catch MenuOrderStore.Failure.refused {
             return .needsAccess
         } catch {
             return .unavailable
         }
+        guard let known, let table = store.table.read() else { return .unconfirmed }
+        var misplaced: Int?
+        for _ in 0..<5 {
+            await pause()
+            guard let items = await read() else { continue }
+            let count = MenuOrder.outOfPlace(items, known: known, in: table)
+            if count == 0 { return kept == 0 ? .restored : .restoredExcept(kept) }
+            misplaced = count
+        }
+        return misplaced.map(Outcome.outOfPlace) ?? .unconfirmed
     }
 }

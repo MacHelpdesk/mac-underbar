@@ -44,7 +44,7 @@ struct MenuOrderTable {
     }
 }
 
-/// 保存改寫前後的數字，還原時只動仍等於 Underbar 寫入值的項目。
+/// 保存改寫前後的順序表，還原時只動之後沒有再被移走的項目。
 struct MenuOrderStore {
     enum Failure: Error {
         case refused
@@ -62,6 +62,16 @@ struct MenuOrderStore {
         var changes = [String: Change]()
         var keys = [RowKey]()
         var bookmark: Data?
+        /// 改寫前後的整張表，用來認出圖示原本的左右。舊版的紀錄沒有。
+        var before: [String: Double]?
+        var after: [String: Double]?
+
+        mutating func forget() {
+            changes = [:]
+            keys = []
+            before = nil
+            after = nil
+        }
     }
 
     let table: MenuOrderTable
@@ -103,6 +113,11 @@ struct MenuOrderStore {
             state.changes[entry] = Change(previous: owned ?? found, applied: value)
         }
         state.keys = keys
+        // 先前的改寫還在時，原本的次序是那時候的。
+        state.before =
+            original.changes.isEmpty
+            ? basis : original.before ?? basis.merging(original.changes.mapValues(\.previous)) { $1 }
+        state.after = basis.merging(values) { $1 }
         try save(state)
         // 還沒有寫入，紀錄就回到原本的樣子。這時表裡剛好有同一個數字，也不是 Underbar 寫的。
         guard let current = table.read() else {
@@ -119,14 +134,39 @@ struct MenuOrderStore {
         }
     }
 
-    func restore() throws {
+    /// 回傳有幾個圖示在改寫之後又被移到別處，所以維持目前的位置。
+    func restore() throws -> Int {
         let state = try load()
-        guard !state.changes.isEmpty else { return }
+        guard !state.changes.isEmpty else { return 0 }
         guard let current = table.read() else { throw Failure.refused }
-        let owned = state.changes.filter { current[$0.key] == $0.value.applied }.mapValues(\.previous)
-        if !owned.isEmpty { _ = write(owned, over: current) }
-        try settle()
-        guard try changedKeys() == nil else { throw Failure.refused }
+        let plan = plan(for: state, in: current)
+        guard plan.values.isEmpty || write(plan.values, over: current) else {
+            guard let saved = table.read() else { throw Failure.refused }
+            // 只留下還沒有還原的，之後可以再試。
+            try update { state in
+                state.changes = state.changes.filter { plan.values[$0.key] != nil && plan.values[$0.key] != saved[$0.key] }
+                    .reduce(into: [:]) { result, item in
+                        result[item.key] = saved[item.key].map { Change(previous: item.value.previous, applied: $0) }
+                    }
+                if state.before != nil { state.after = saved }
+                if state.changes.isEmpty { state.forget() }
+            }
+            guard try changedKeys() == nil else { throw Failure.refused }
+            return plan.moved.count
+        }
+        try update { $0.forget() }
+        return plan.moved.count
+    }
+
+    private func plan(for state: State, in current: [String: Double]) -> MenuOrderRestore.Plan {
+        if let before = state.before, let after = state.after {
+            return MenuOrderRestore.plan(Set(state.changes.keys), before: before, after: after, current: current)
+        }
+        // 舊版的紀錄只有數字，數字變了就不知道原本在哪裡。
+        let exact = state.changes.filter { current[$0.key] == $0.value.applied }
+        return MenuOrderRestore.Plan(
+            values: exact.mapValues(\.previous),
+            moved: Set(state.changes.keys).subtracting(exact.keys).filter { current[$0] != nil })
     }
 
     private func write(_ values: [String: Double], over current: [String: Double]) -> Bool {
@@ -134,7 +174,7 @@ struct MenuOrderStore {
         return values.allSatisfy { saved[$0.key] == $0.value }
     }
 
-    /// 表裡仍是 Underbar 存下的數字，才算 Underbar 改的，其餘的紀錄都丟掉。
+    /// 寫入失敗之後使用。表裡仍是 Underbar 存下的數字，才算 Underbar 改的，其餘的紀錄都丟掉。
     /// 讀不到順序表就全部留著，之後還能還原。
     private func settle(keeping earlier: [String: Change] = [:]) throws {
         guard let current = table.read() else { return }
@@ -143,7 +183,7 @@ struct MenuOrderStore {
                 let candidates = [change, earlier[entry]].compactMap { $0 }
                 state.changes[entry] = candidates.first { $0.applied == current[entry] }
             }
-            if state.changes.isEmpty { state.keys = [] }
+            if state.changes.isEmpty { state.forget() } else { state.after = current }
         }
     }
 
