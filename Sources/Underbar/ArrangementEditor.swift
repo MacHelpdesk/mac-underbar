@@ -74,6 +74,8 @@ final class ArrangementEditorModel {
     private var isUnfinished = false
     /// 上次套用後不在清單中的圖示。
     private var unlisted = Set<RowKey>()
+    /// 圖示可能排不下、macOS 沒有列出的 App。
+    private(set) var unlistedApps = UnlistedApps.Result.found([])
     private let isAllowed: @MainActor (MenuOrderStore) -> Bool
     private(set) var applying = false
     var askingAccess = false
@@ -227,6 +229,21 @@ final class ArrangementEditorModel {
         let left = snapshot.items.filter(\.isOverflow)
         let top = snapshot.items.filter { !$0.isOverflow }.sorted { $0.nativeX < $1.nativeX }
         populate((left + top).map(CatalogIcon.init(item:)))
+        if let order {
+            unlistedApps = UnlistedApps.look(
+                for: snapshot.items, running: UnlistedApps.running, isAllowed: { isAllowed(order) },
+                table: order.table.read)
+        }
+    }
+
+    /// 只為了找出沒列出的 App 而選取順序檔。不改變上排。
+    func selectOrderFile() async {
+        guard let order else { return }
+        switch MenuOrderAccess.request(order) {
+        case .cancelled: return
+        case .otherFile: message = String(localized: "選到的不是 com.apple.MenuBar.plist，無法找出排不下的圖示。")
+        case .granted, .once: await refresh(on: displayID)
+        }
     }
 
     func toggle(_ icon: CatalogIcon) {
@@ -463,6 +480,7 @@ struct ArrangementBoard: View {
             } action: {
                 editor.sourceBounds = $0
             }
+            UnlistedAppsRow(editor: editor)
             BottomGroup(editor: editor)
             ArrangementNote(editor: editor)
         }
@@ -541,6 +559,93 @@ private struct DisplaySummary: View {
         .controlSize(.small)
         .padding(.horizontal, 12).frame(height: 36)
         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
+    }
+}
+
+/// 排不下的圖示沒有按鈕可用，只說明少了哪些 App。
+private struct UnlistedAppsRow: View {
+    let editor: ArrangementEditorModel
+
+    var body: some View {
+        switch editor.unlistedApps {
+        case .found(let apps):
+            if !apps.isEmpty { UnlistedAppsSummary(apps: apps) }
+        case .needsFile:
+            HStack(spacing: 9) {
+                Text("少了圖示？macOS 不會列出排不下的圖示。").foregroundStyle(.secondary)
+                Button("找出是哪些 App…") { Task { await editor.selectOrderFile() } }
+                    .help("在檔案面板選取 com.apple.MenuBar.plist。Underbar 只讀取圖示的順序，不會因此改變選單列")
+                    .disabled(editor.loading)
+            }
+            .controlSize(.small)
+            .font(.callout)
+        case .unknown:
+            Text("無法確定有沒有排不下的圖示。").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct UnlistedAppsSummary: View {
+    let apps: [UnlistedApps.App]
+    @State private var open = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text("可能有 \(apps.count) 個 App 的圖示排不下").foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(apps.prefix(10), id: \.pid) { app in
+                    UnlistedAppIcon(app: app).frame(width: 18, height: 18)
+                        .help(app.name)
+                }
+            }
+            .accessibilityHidden(true)
+            Button("查看說明") { open.toggle() }
+                .popover(isPresented: $open) { UnlistedAppsHelp(apps: apps) }
+        }
+        .controlSize(.small)
+        .font(.callout)
+    }
+}
+
+private struct UnlistedAppsHelp: View {
+    let apps: [UnlistedApps.App]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("圖示可能排不下的 App").font(.headline)
+            Text("雙箭頭收起的那一側空間有限。排不下的圖示，macOS 不會列出，所以下排放不了，Underbar 也點不到。")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(apps, id: \.pid) { app in
+                        Label {
+                            Text(verbatim: app.name)
+                        } icon: {
+                            UnlistedAppIcon(app: app).frame(width: 18, height: 18)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: min(CGFloat(apps.count) * 24, 192))
+            Text("結束有圖示、但暫時用不到的 App，可以空出位置。已經在 App 裡關掉選單列圖示的，也可能出現在這裡。")
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: 288, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .lineSpacing(3)
+        .padding()
+    }
+}
+
+private struct UnlistedAppIcon: View {
+    let app: UnlistedApps.App
+
+    var body: some View {
+        if let image = NSRunningApplication(processIdentifier: app.pid)?.icon {
+            Image(nsImage: image).resizable().scaledToFit()
+        } else {
+            Image(systemName: "app.dashed").resizable().scaledToFit()
+        }
     }
 }
 
