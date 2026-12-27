@@ -99,7 +99,9 @@ struct MenuOrderTests {
             return item
         }
         let earlier = MenuOrder.changes(first, assigned: assigned, table: table)
-        #expect(["C", "E", "D", "A"].allSatisfy { (earlier[FakeBar.entry($0)] ?? 99) < 30 })
+        let result = table.merging(earlier) { $1 }
+        #expect(FakeBar.order(["A", "C", "D", "E"], in: result) == "C E D A")
+        #expect(["A", "C", "D", "E"].allSatisfy { (result[FakeBar.entry($0)] ?? 99) < 30 })
     }
 
     // spectra-scenario: top-row-order / assigned icons are in the top row / no change without a reason
@@ -119,50 +121,179 @@ struct MenuOrderTests {
         #expect(!MenuOrder.changes(bar, assigned: [FakeBar.key("A")], table: table).isEmpty)
     }
 
+    // spectra-scenario: top-row-order / assigned icons are in the top row / no certain collapsed icon
+    @Test func movesCertainIconsWhenNoCollapsedIconIsCertain() throws {
+        let items = [item("app.U", place: 0, left: true), item("app.B", place: 1), item("app.A", place: 2)]
+        let table = [
+            FakeBar.entry("A"): 10.0, FakeBar.entry("B"): 20, "status:U::one": 30, "status:U::two": 40,
+        ]
+        let changes = MenuOrder.changes(items, assigned: Set(["A", "U"].map(FakeBar.key)), table: table)
+        #expect(Array(changes.keys) == [FakeBar.entry("A")])
+        let value = try #require(changes[FakeBar.entry("A")])
+        #expect(value > 20 && value < 30)
+    }
+
+    @Test func unknownCollapsedSystemIconsCountAsTheRightmost() {
+        let unknown = "system.com.apple.menuextra.unknown"
+        let items = [
+            item(unknown, place: 0, left: true), item("app.D", place: 1, left: true, width: 70),
+            item("app.C", place: 2, left: true), item("app.B", place: 3), item("app.A", place: 4),
+        ]
+        let table = Dictionary(
+            uniqueKeysWithValues: zip(["A", "B", "C", "D"], [10.0, 20, 40, 50]).map { (FakeBar.entry($0), $1) }
+        ).merging(["module:Mystery": 30]) { $1 }
+        let changes = MenuOrder.changes(
+            items, assigned: [FakeBar.key("A"), FakeBar.key("D"), RowKey(source: unknown)], table: table)
+        #expect(["C", "D", "A"].allSatisfy { (changes[FakeBar.entry($0)] ?? 99) < 30 })
+    }
+
+    // spectra-scenario: top-row-order / assigned icons are in the top row / two icons of one app
+    @Test func iconsOfOneAppKeepTheirOrder() {
+        // 由右到左 S2、S1 在上排，C 收起。
+        let items = [
+            item("app.C", place: 0, left: true), item("app.S", place: 1, number: 1, total: 2),
+            item("app.S", place: 2, number: 2, total: 2),
+        ]
+        let table = ["status:S::right": 10.0, "status:S::left": 20, FakeBar.entry("C"): 30]
+        let right = RowKey(source: "app.S", number: 2, total: 2)
+        let left = RowKey(source: "app.S", number: 1, total: 2)
+        #expect(MenuOrder.changes(items, assigned: [right], table: table).isEmpty)
+        #expect(Set(MenuOrder.changes(items, assigned: [left], table: table).keys) == ["status:S::left"])
+        let both = table.merging(MenuOrder.changes(items, assigned: [left, right], table: table)) { $1 }
+        let order = [FakeBar.entry("C"), "status:S::right", "status:S::left"].compactMap { both[$0] }
+        #expect(order.count == 3 && order == order.sorted())
+    }
+
+    @Test func leavesTheOrderAloneWhenNoNumberFits() {
+        let close = 1.0.nextUp
+        let items = [
+            item("app.D", place: 0, left: true, width: 20), item("app.C", place: 1, left: true),
+            item("app.B", place: 2), item("app.A", place: 3, width: 30),
+        ]
+        let table = [
+            FakeBar.entry("A"): 0.0, FakeBar.entry("B"): 0.5, FakeBar.entry("C"): close,
+            FakeBar.entry("X"): close.nextUp, FakeBar.entry("D"): 2,
+        ]
+        #expect(MenuOrder.changes(items, assigned: Set(["A", "D"].map(FakeBar.key)), table: table).isEmpty)
+    }
+
+    private struct Icon {
+        let source: String
+        let entry: String
+        let value: Double
+        let width: CGFloat
+    }
+
     // spectra-scenario: top-row-order / assigned icons are in the top row / random menu bars keep the order
-    @Test func randomMenuBarsKeepTheOrder() {
+    @Test func randomMenuBarsKeepTheOrder() throws {
         var random = SeededGenerator(state: 35)
         var changed = 0
+        var uncertainBars = 0
         for round in 0..<500 {
-            let names = (0..<Int.random(in: 2...30, using: &random)).map { "app\($0)" }
-            var table = [String: Double]()
-            for name in names + ["absent1", "absent2", "absent3"] {
-                // 只有 40 個可能的值，經常會有相同的數字。
-                table[FakeBar.entry(name)] = Double(Int.random(in: 0..<40, using: &random)) * 7.5
-            }
-            let bar = FakeBar(
-                icons: names.map { .init(name: $0, width: CGFloat(Int.random(in: 16...90, using: &random))) },
-                table: table, room: CGFloat(Int.random(in: 50...900, using: &random)))
-            let items = bar.items
-            let assigned = Set(names.filter { _ in Bool.random(using: &random) }.map(FakeBar.key))
-            let changes = MenuOrder.changes(items, assigned: assigned, table: table)
-            let result = table.merging(changes) { $1 }
             let label = "seed 35, round \(round)"
-            let rightToLeft = Array(items.reversed())
-            let chosen: (StatusItem) -> Bool = { $0.rowKey.map(assigned.contains) ?? false }
-            let hidden = rightToLeft.filter(\.isOverflow)
-            guard let last = hidden.compactMap({ table[FakeBar.entry($0.label ?? "")] }).max(),
-                rightToLeft.contains(where: { !$0.isOverflow && chosen($0) })
-            else {
+            func number() -> Double { Double(Int.random(in: 0..<60, using: &random)) * 7.5 }
+            // 有些 App 有多個圖示。數字常常相同，表裡也有沒在執行的項目與同一個 App 的舊紀錄。
+            var icons = [Icon]()
+            for index in 0..<Int.random(in: 2...30, using: &random) {
+                let source = "s\(Int.random(in: 0..<24, using: &random))"
+                icons.append(
+                    Icon(
+                        source: source, entry: "status:\(source)::\(index)", value: number(),
+                        width: CGFloat(Int.random(in: 16...90, using: &random))))
+            }
+            var table = Dictionary(uniqueKeysWithValues: icons.map { ($0.entry, $0.value) })
+            // 有四分之一的選單列沒有這些多餘的項目。
+            let isPlain = round.isMultiple(of: 4)
+            for index in 0..<(isPlain ? 0 : 4) { table["status:absent\(index)::x"] = number() }
+            for index in 0..<(isPlain ? 0 : 3) {
+                table["status:s\(Int.random(in: 0..<24, using: &random))::old\(index)"] = number()
+            }
+
+            // 由右到左排，放不下就收起。
+            icons.shuffle(using: &random)
+            icons.sort { $0.value < $1.value }
+            let room = CGFloat(Int.random(in: 50...900, using: &random))
+            var used: CGFloat = 0
+            var full = false
+            var items = [StatusItem]()
+            for (index, icon) in icons.enumerated() {
+                if used + icon.width > room { full = true }
+                if !full { used += icon.width }
+                items.append(
+                    StatusItem(
+                        id: UUID(), pid: pid_t(icon.source.dropFirst()) ?? 0, systemIdentifier: nil, label: nil,
+                        isOverflow: full, nativeX: 1000 - used, width: icon.width, place: icons.count - index))
+            }
+            let sources = Dictionary(icons.map { (pid_t($0.source.dropFirst()) ?? 0, $0.source) }) { a, _ in a }
+            let row = Array(StatusItem.numbered(items.reversed(), sources: sources).reversed())
+            let assigned = Set(row.compactMap(\.rowKey).filter { _ in Bool.random(using: &random) })
+            let chosen = row.map { assigned.contains($0.rowKey ?? RowKey(source: "")) }
+
+            let found = MenuOrder.entries(row, in: table)
+            for index in row.indices {
+                #expect(found[row[index].id] == nil || found[row[index].id] == icons[index].entry, "\(label)")
+            }
+            let known = row.map { found[$0.id] != nil }
+            // 上排的指定圖示，左邊沒有未指定的同伴才能移。收起的圖示，右邊有要移走的同伴時要跟著。
+            func companion(_ index: Int, _ others: Range<Int>, _ test: (Int) -> Bool) -> Bool {
+                others.contains { icons[$0].source == icons[index].source && test($0) }
+            }
+            let goes = row.indices.map { index in
+                chosen[index] && !row[index].isOverflow
+                    && !companion(index, index + 1..<row.count) { !chosen[$0] && !row[$0].isOverflow }
+            }
+            let behind = row.indices.map { index in
+                row[index].isOverflow
+                    && (chosen[index]
+                        || companion(index, 0..<index) { goes[$0] || (chosen[$0] && row[$0].isOverflow) })
+            }
+
+            let changes = MenuOrder.changes(row, assigned: assigned, table: table)
+            let result = table.merging(changes) { $1 }
+            let moving = row.indices.filter { goes[$0] && known[$0] }
+            guard row.contains(where: \.isOverflow), !moving.isEmpty else {
                 #expect(changes.isEmpty, "\(label)")
                 continue
             }
-            if !changes.isEmpty { changed += 1 }
-            let value: (StatusItem) -> Double = { result[FakeBar.entry($0.label ?? "")] ?? .nan }
-            let top = rightToLeft.filter { !$0.isOverflow && !chosen($0) }.map(value)
-            let left = hidden.filter { !chosen($0) }.map(value)
-            let picked = rightToLeft.filter(chosen)
-            #expect(top == top.sorted(), "\(label)")
-            #expect(left == left.sorted(), "\(label)")
-            if let a = top.last, let b = left.first { #expect(a <= b, "\(label)") }
-            if let a = (left.last ?? top.last), let b = picked.map(value).min() { #expect(a <= b, "\(label)") }
-            let boundary = picked.min { value($0) < value($1) }
-            #expect(boundary?.width == picked.map(\.width).max(), "\(label)")
-            if let next = table.values.filter({ $0 > last }).min() {
+            // 不能確定交界在哪裡時，什麼都不改。
+            guard !changes.isEmpty else { continue }
+            let value: (Int) -> Double = { result[icons[$0].entry] ?? .nan }
+            let stays = row.indices.filter { !row[$0].isOverflow && !goes[$0] }
+            let left = row.indices.filter { row[$0].isOverflow && !behind[$0] && known[$0] }
+            let hidden = row.indices.filter { behind[$0] && known[$0] }
+            let picked = moving + hidden
+            let free = picked.enumerated().filter { offset, index in
+                !picked[..<offset].contains { icons[$0].source == icons[index].source }
+            }.map(\.element)
+            let boundary = try #require(picked.min { value($0) < value($1) })
+            #expect(free.contains(boundary), "\(label)")
+            #expect(row[boundary].width == free.map { row[$0].width }.max(), "\(label)")
+
+            // 完整順序：留下的上排、未指定的收起圖示、交界、其餘上排指定、其餘收起指定。
+            let expected = left + [boundary] + picked.filter { $0 != boundary }
+            let numbers = expected.map(value)
+            #expect(zip(numbers, numbers.dropFirst()).allSatisfy { $0 < $1 }, "\(label)")
+            if let top = stays.map(value).max(), let next = numbers.first { #expect(top <= next, "\(label)") }
+            for index in row.indices where behind[index] && !known[index] {
+                #expect(value(boundary) <= value(index), "\(label)")
+            }
+            for index in row.indices where !moving.contains(index) && !row[index].isOverflow {
+                #expect(changes[icons[index].entry] == nil, "\(label)")
+            }
+            let last = row.indices.filter { row[$0].isOverflow && known[$0] }.map { icons[$0].value }.max()
+            if let last, let next = table.values.filter({ $0 > last }).min() {
                 #expect(changes.values.allSatisfy { $0 < next }, "\(label)")
             }
+            let untouched = table.filter { changes[$0.key] == nil }.values
+            #expect(Set(changes.values).isDisjoint(with: untouched), "\(label)")
+            // 同一個 App 的圖示之間，左右次序不變。
+            for (_, same) in Dictionary(grouping: row.indices.filter { known[$0] }, by: { icons[$0].source }) {
+                #expect(zip(same, same.dropFirst()).allSatisfy { value($0) <= value($1) }, "\(label)")
+            }
+            changed += 1
+            if known.contains(false) { uncertainBars += 1 }
         }
-        #expect(changed > 100)
+        #expect(changed > 300 && uncertainBars > 50)
     }
 
     // spectra-scenario: top-row-order / an app has several entries / the neighbours decide
@@ -184,6 +315,29 @@ struct MenuOrderTests {
         #expect(entries[items[1].id] == nil)
         #expect(entries[items[0].id] == FakeBar.entry("C"))
         #expect(entries[items[2].id] == FakeBar.entry("A"))
+    }
+
+    // spectra-scenario: top-row-order / an app has several entries / equal numbers and missing entries
+    @Test func doesNotGuessBetweenEqualNumbersOrMissingEntries() {
+        let items = [
+            item("app.C", place: 0), item("app.S", place: 1, number: 1, total: 2),
+            item("app.S", place: 2, number: 2, total: 2),
+        ]
+        for own in [["status:S::one": 10.0, "status:S::two": 10], ["status:S::one": 10]] {
+            let entries = MenuOrder.entries(items, in: own.merging([FakeBar.entry("C"): 30]) { $1 })
+            #expect(entries == [items[0].id: FakeBar.entry("C")])
+        }
+    }
+
+    // spectra-scenario: top-row-order / an app has several entries / a system icon as the neighbour
+    @Test func visibleSystemIconsAreNeighbours() {
+        var items = [
+            item("system.com.apple.menuextra.battery", place: 0), item("app.B", place: 1), item("app.A", place: 2),
+        ]
+        // 系統圖示在清單的最前面，畫面上則在 B 的左邊。
+        (items[0].nativeX, items[1].nativeX, items[2].nativeX) = (100, 200, 300)
+        let table = [FakeBar.entry("A"): 10.0, "status:B::one": 20, "status:B::two": 90, "module:Battery": 30]
+        #expect(MenuOrder.entries(items, in: table)[items[1].id] == "status:B::one")
     }
 
     @Test func matchesSeveralIconsOfOneAppInOrderAndSystemItemsByName() {

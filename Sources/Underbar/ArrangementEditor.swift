@@ -69,8 +69,6 @@ final class ArrangementEditorModel {
     var movesTop: Bool
     private var savedMovesTop: Bool
     private var orderChanged: Bool
-    /// 這份排列已經試過，macOS 仍把部分圖示留在上排。內容沒變就不必再試。
-    private var settled: RowArrangement?
     private(set) var applying = false
     var askingAccess = false
     struct Display: Identifiable {
@@ -113,7 +111,7 @@ final class ArrangementEditorModel {
         draft = original
         movesTop = order?.enabled ?? false
         savedMovesTop = order?.enabled ?? false
-        orderChanged = order?.hasChanges ?? false
+        orderChanged = order.map(Self.needsRestore) ?? false
     }
 
     /// 系統分組供還原使用。排列視窗只在一個區域顯示每個圖示。
@@ -141,13 +139,17 @@ final class ArrangementEditorModel {
         return CGFloat(rows * 41 + 8)
     }
     var changed: Bool { draft != original }
+    /// 紀錄讀不出來時也算，讓使用者按「套用」後看到原因。
+    private static func needsRestore(_ order: MenuOrderStore) -> Bool {
+        do { return try order.changedKeys() != nil } catch { return true }
+    }
     var adjustsTop: Bool { movesTop && draft.usesSelection }
     /// 排列沒有變更時，只要上排還沒跟上，仍然可以再套用一次。
     var canApply: Bool {
         guard loaded, !loading, !applying else { return false }
         if changed || movesTop != savedMovesTop { return true }
         guard adjustsTop else { return orderChanged }
-        return draft != settled && bottom.contains { $0.staysOnTop && ($0.key.map(MenuOrder.canMove) ?? false) }
+        return bottom.contains { $0.staysOnTop && ($0.key.map(MenuOrder.canMove) ?? false) }
     }
     var missingCount: Int { bottom.filter(\.unavailable).count }
     var onTopCount: Int { bottom.filter(\.staysOnTop).count }
@@ -169,6 +171,11 @@ final class ArrangementEditorModel {
     }
 
     func refresh(on selected: CGDirectDisplayID? = nil) async {
+        guard !applying else { return }
+        await reload(on: selected)
+    }
+
+    private func reload(on selected: CGDirectDisplayID?) async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
@@ -259,26 +266,29 @@ final class ArrangementEditorModel {
         guard let order, let frame = displays.first(where: { $0.id == displayID })?.frame else { return true }
         applying = true
         defer { applying = false }
-        MenuOrderAccess.activate(order)
         let reader = reader
-        let mover = TopRowMover(store: order) {
-            guard let snapshot = await reader.inventory(on: frame), !snapshot.menu.expanded else { return nil }
-            return snapshot.items
-        }
+        let mover = TopRowMover(
+            store: order, isAllowed: { MenuOrderAccess.activate(order) },
+            read: {
+                guard let snapshot = await reader.inventory(on: frame), !snapshot.menu.expanded else { return nil }
+                return snapshot.items
+            })
         let outcome = await mover.apply(draft)
-        orderChanged = order.hasChanges
+        orderChanged = Self.needsRestore(order)
         switch outcome {
         case .unchanged, .moved, .restored:
             return true
         case .needsAccess:
             askingAccess = true
         case .left(let count):
-            settled = draft
-            await refresh(on: displayID)
-            message = String(localized: "還有 \(count) 個留在上排。可能是空位還夠，或對不到它的順序紀錄。")
-        case .notFollowed:
-            settled = draft
-            message = String(localized: "已寫入新順序，但選單列沒有變化。可能要登出再登入才會生效。")
+            await reload(on: displayID)
+            message = String(localized: "還有 \(count) 個留在上排。可能是空位還夠，或無法確定怎麼移動它。")
+        case .notFollowed(let count):
+            message = String(localized: "已寫入新順序，但選單列沒有變化，還有 \(count) 個在上排。可能要登出再登入。")
+        case .unconfirmed:
+            message = String(localized: "已寫入新順序，但讀不到選單列。請按「重新讀取」確認結果。")
+        case .busy:
+            message = String(localized: "其他程式正在更動順序，上排沒有調整。請稍後再套用。")
         case .unavailable:
             message = String(localized: "讀不到選單列或還原紀錄，上排沒有調整。下排已儲存。")
         }
@@ -303,17 +313,6 @@ final class ArrangementEditorModel {
             }
             return false
         }
-    }
-
-    /// 不再調整上排，只保留下排的設定。
-    func declineAccess() -> Bool {
-        movesTop = false
-        guard let order, (try? order.setEnabled(false)) != nil else {
-            message = String(localized: "無法儲存上排的設定。下排已儲存。")
-            return false
-        }
-        savedMovesTop = false
-        return true
     }
 
     func save(to store: ArrangementStore) -> Bool {
@@ -350,6 +349,8 @@ struct ArrangementEditor: View {
     var body: some View {
         VStack(spacing: 18) {
             ArrangementBoard(editor: editor)
+                .disabled(editor.applying)
+                .allowsHitTesting(!editor.applying)
             Divider()
             HStack(spacing: 14) {
                 Button("還原預設") {
@@ -380,12 +381,12 @@ struct ArrangementEditor: View {
             Button("選取檔案…") {
                 Task { if await editor.grantAccess() { onClose() } }
             }
-            Button("只套用下排") {
-                if editor.declineAccess() { onClose() }
-            }
+            Button("這次只套用下排", action: onClose)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("下排已儲存。\nmacOS 把圖示順序存在受保護的檔案裡，要由你選取一次，Underbar 才能更動。請在下一個視窗選取 com.apple.MenuBar.plist，再按「允許」。\nUnderbar 只改圖示的順序，並保留原值供還原。")
+            Text(
+                "下排已儲存。\nmacOS 把圖示順序存在受保護的檔案裡，要由你選取一次，Underbar 才能更動。請在下一個視窗選取 com.apple.MenuBar.plist，再按「允許」。\nUnderbar 只改圖示的順序，並保留原值供還原。\n不想調整上排，可以取消勾選「上排一起調整」。"
+            )
         }
     }
 }

@@ -10,8 +10,5 @@ spacing.plist
 arrangement.plist
 menu-order.plist
 
-# 對照用的第三方程式，只留在本機
-references/repos/
-
 # Spectra app data
 .spectra/

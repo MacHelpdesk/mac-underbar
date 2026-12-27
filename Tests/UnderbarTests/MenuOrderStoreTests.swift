@@ -7,16 +7,49 @@ import Testing
 final class FakeTable {
     var values: [String: Double]?
     var ignoresWrites = false
+    /// 寫入會生效，但接下來讀不到。
+    var hidesAfterWrite = false
+    /// 只接受名稱在這裡的項目。
+    var acceptsOnly: Set<String>?
+    /// 第幾次讀取時由其他程式改表。
+    var intrusions = [Int: (inout [String: Double]) -> Void]()
+    private var reads = 0
+    fileprivate var hidden = false
     private(set) var writes = 0
     init(_ values: [String: Double]?) { self.values = values }
 
     var table: MenuOrderTable {
         MenuOrderTable(
-            read: { self.values },
-            write: {
+            read: {
+                self.reads += 1
+                if let change = self.intrusions[self.reads], var values = self.values {
+                    change(&values)
+                    self.values = values
+                }
+                return self.hidden ? nil : self.values
+            },
+            write: { new in
                 self.writes += 1
-                if !self.ignoresWrites { self.values = $0 }
+                if self.ignoresWrites { return true }
+                self.values = new.filter { self.acceptsOnly?.contains($0.key) ?? true }
+                    .merging(self.values ?? [:]) { new, _ in new }
+                self.hidden = self.hidesAfterWrite
+                return true
             })
+    }
+}
+
+extension FakeTable {
+    func reveal() {
+        hidden = false
+        hidesAfterWrite = false
+    }
+}
+
+extension MenuOrderStore {
+    var hasChanges: Bool { (try? changedKeys()) != nil }
+    fileprivate func apply(_ values: [String: Double], for keys: [RowKey]) throws {
+        try apply(values, for: keys, basis: table.read() ?? [:])
     }
 }
 
@@ -81,12 +114,47 @@ struct MenuOrderStoreTests {
         try store.setEnabled(false)
         try store.setBookmark(Data([1, 2]))
         try store.apply(["A": 25], for: [RowKey(source: "app.A")])
-        #expect(store.keys == [RowKey(source: "app.A")])
+        #expect(try store.changedKeys() == [RowKey(source: "app.A")])
         try store.restore()
         let reopened = MenuOrderStore(table: fake.table, file: file)
         #expect(!reopened.enabled)
         #expect(reopened.bookmark == Data([1, 2]))
-        #expect(reopened.keys.isEmpty)
+        #expect(try reopened.changedKeys() == nil)
+    }
+
+    // spectra-scenario: top-row-order / the order is restored / a write that cannot be confirmed keeps the record
+    @Test func keepsTheRecordOfAWriteItCannotConfirm() throws {
+        let fake = FakeTable(["A": 10, "B": 20])
+        fake.hidesAfterWrite = true
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        #expect(throws: MenuOrderStore.Failure.refused) { try store.apply(["A": 25], for: []) }
+        #expect(store.hasChanges)
+        fake.reveal()
+        try store.restore()
+        #expect(fake.values == ["A": 10, "B": 20])
+
+        // 只有一部分生效時，生效的那一筆仍可還原。
+        fake.acceptsOnly = ["A"]
+        #expect(throws: MenuOrderStore.Failure.refused) { try store.apply(["A": 25, "B": 35], for: []) }
+        #expect(fake.values == ["A": 25, "B": 20])
+        #expect(store.hasChanges)
+        try store.restore()
+        #expect(fake.values == ["A": 10, "B": 20])
+        #expect(!store.hasChanges)
+    }
+
+    // spectra-scenario: top-row-order / the order is restored / the table changed after the numbers were computed
+    @Test func doesNotWriteNumbersOfAnOlderTable() throws {
+        let fake = FakeTable(["A": 10, "X": 32])
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        #expect(throws: MenuOrderStore.Failure.changedElsewhere) {
+            try store.apply(["A": 35], for: [], basis: ["A": 10, "X": 40])
+        }
+        #expect(throws: MenuOrderStore.Failure.changedElsewhere) {
+            try store.apply(["Gone": 35], for: [], basis: ["A": 10, "X": 32])
+        }
+        #expect(fake.writes == 0)
+        #expect(!store.hasChanges)
     }
 
     @Test func refusesToOverwriteASettingsFileItCannotRead() throws {
@@ -97,6 +165,7 @@ struct MenuOrderStoreTests {
         let fake = FakeTable(["A": 10])
         let store = MenuOrderStore(table: fake.table, file: file)
         #expect(throws: (any Error).self) { try store.apply(["A": 25], for: []) }
+        #expect(throws: (any Error).self) { try store.changedKeys() }
         #expect(fake.writes == 0)
         #expect(try Data(contentsOf: file) == Data("not a plist".utf8))
     }

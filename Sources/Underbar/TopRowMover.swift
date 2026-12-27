@@ -5,10 +5,14 @@ import Foundation
 struct TopRowMover {
     enum Outcome: Equatable {
         case unchanged, moved, restored
-        /// 上排還有空位，macOS 仍顯示這麼多個指定的圖示。
+        /// 還有這麼多個可以移動的指定圖示不能確認已經離開上排。
         case left(Int)
-        /// 新順序已寫入，但選單列沒有任何變化。
-        case notFollowed
+        /// 新順序已寫入，但選單列沒有任何變化，這麼多個還在上排。
+        case notFollowed(Int)
+        /// 新順序已寫入，但之後讀不到選單列。
+        case unconfirmed
+        /// 順序表一直被其他程式更動。
+        case busy
         case needsAccess, unavailable
     }
 
@@ -19,54 +23,69 @@ struct TopRowMover {
     }
 
     let store: MenuOrderStore
+    /// 使用者選過順序檔才是 true。沒有選過就不讀寫。
+    let isAllowed: () -> Bool
     let read: () async -> [StatusItem]?
     var pause: () async -> Void = { try? await Task.sleep(for: .milliseconds(500)) }
 
     func apply(_ arrangement: RowArrangement) async -> Outcome {
+        let changed: Set<RowKey>?
+        do { changed = try store.changedKeys() } catch { return .unavailable }
         guard arrangement.usesSelection, store.enabled else {
-            guard store.hasChanges else { return .unchanged }
+            guard changed != nil else { return .unchanged }
             return restore() ?? .restored
         }
         let assigned = Set(arrangement.keys)
-        guard var items = await read() else { return .unavailable }
-        let hadChanges = store.hasChanges
+        guard let items = await read() else { return .unavailable }
         // 只調整下排的次序時，上排不必重來一次。
-        if MenuOrder.waiting(items, assigned: assigned).isEmpty, !hadChanges || Set(store.keys) == assigned {
+        if MenuOrder.waiting(items, assigned: assigned).isEmpty, changed == nil || changed == assigned {
             return .unchanged
         }
-        if hadChanges {
+        if changed != nil {
             if let failure = restore() { return failure }
             await pause()
             await pause()
-            guard let fresh = await read() else { return .unavailable }
-            items = fresh
         }
-        let waiting = MenuOrder.waiting(items, assigned: assigned).count
-        guard waiting > 0 else { return hadChanges ? .restored : .unchanged }
-        guard let table = store.table.read() else { return .needsAccess }
-        let changes = MenuOrder.changes(items, assigned: assigned, table: table)
-        guard !changes.isEmpty else { return .left(waiting) }
-        do {
-            try store.apply(changes, for: arrangement.keys)
-        } catch MenuOrderStore.Failure.refused {
-            return .needsAccess
-        } catch {
-            return .unavailable
+        for _ in 0..<3 {
+            guard let fresh = changed == nil ? items : await read() else { return .unavailable }
+            let waiting = Set(MenuOrder.waiting(fresh, assigned: assigned).compactMap(\.rowKey))
+            guard !waiting.isEmpty else { return changed == nil ? .unchanged : .restored }
+            guard isAllowed(), let table = store.table.read() else { return .needsAccess }
+            let changes = MenuOrder.changes(fresh, assigned: assigned, table: table)
+            guard !changes.isEmpty else { return .left(waiting.count) }
+            do {
+                try store.apply(changes, for: arrangement.keys, basis: table)
+                return await confirm(waiting, assigned: assigned, before: fresh)
+            } catch MenuOrderStore.Failure.changedElsewhere {
+                await pause()
+            } catch MenuOrderStore.Failure.refused {
+                return .needsAccess
+            } catch {
+                return .unavailable
+            }
         }
+        return .busy
+    }
 
-        let before = items.map(appearance)
-        var latest = items
+    /// 只有在清單裡看到它已經收起，才算離開上排。找不到不算。
+    private func confirm(_ waiting: Set<RowKey>, assigned: Set<RowKey>, before: [StatusItem]) async -> Outcome {
+        var latest: [StatusItem]?
+        var left = waiting
         for _ in 0..<5 {
             await pause()
-            guard let fresh = await read() else { continue }
-            latest = fresh
-            if MenuOrder.waiting(latest, assigned: assigned).isEmpty { return .moved }
+            guard let items = await read() else { continue }
+            latest = items
+            let collapsed = Set(items.filter { $0.isOverflow && $0.place != nil }.compactMap(\.rowKey))
+            left = waiting.subtracting(collapsed)
+                .union(MenuOrder.waiting(items, assigned: assigned).compactMap(\.rowKey))
+            if left.isEmpty { return .moved }
         }
-        let left = MenuOrder.waiting(latest, assigned: assigned).count
-        return latest.map(appearance) == before ? .notFollowed : .left(left)
+        guard let latest else { return .unconfirmed }
+        return latest.map(appearance) == before.map(appearance) ? .notFollowed(left.count) : .left(left.count)
     }
 
     private func restore() -> Outcome? {
+        guard isAllowed() else { return .needsAccess }
         do {
             try store.restore()
             return nil

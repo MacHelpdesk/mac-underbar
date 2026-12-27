@@ -21,9 +21,11 @@ struct TopRowMoverTests {
         return value
     }
 
-    private func mover(_ fake: FakeTable, _ bar: FakeBar, follows: Bool = true) -> TopRowMover {
+    private func mover(
+        _ fake: FakeTable, _ bar: FakeBar, follows: Bool = true, allowed: Bool = true
+    ) -> TopRowMover {
         TopRowMover(
-            store: MenuOrderStore(table: fake.table, file: scratchFile()),
+            store: MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { allowed },
             read: {
                 var current = bar
                 if follows, let values = fake.values { current.table = values }
@@ -54,7 +56,7 @@ struct TopRowMoverTests {
         let bar = bar()
         let fake = FakeTable(bar.table)
         let outcome = await mover(fake, bar, follows: false).apply(selection("A", "B"))
-        #expect(outcome == .notFollowed)
+        #expect(outcome == .notFollowed(2))
     }
 
     // spectra-scenario: top-row-order / a selection is applied / the file was not selected
@@ -66,6 +68,10 @@ struct TopRowMoverTests {
         let refused = FakeTable(bar.table)
         refused.ignoresWrites = true
         #expect(await mover(refused, bar).apply(selection("A")) == .needsAccess)
+        // 程式本來就讀得到，使用者沒有選過檔案也不讀寫。
+        let readable = FakeTable(bar.table)
+        #expect(await mover(readable, bar, allowed: false).apply(selection("A")) == .needsAccess)
+        #expect(readable.writes == 0)
         // 沒有東西要移時不打擾使用者。
         #expect(await mover(unreadable, bar).apply(selection("D")) == .unchanged)
     }
@@ -109,11 +115,73 @@ struct TopRowMoverTests {
     @Test func reportsAMenuBarThatCannotBeRead() async {
         let fake = FakeTable(bar().table)
         let mover = TopRowMover(
-            store: MenuOrderStore(table: fake.table, file: scratchFile()), read: { nil }, pause: {})
+            store: MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { true }, read: { nil },
+            pause: {})
         #expect(await mover.apply(selection("A")) == .unavailable)
         #expect(fake.writes == 0)
     }
 
+    // spectra-scenario: top-row-order / a selection is applied / the menu bar cannot be read afterwards
+    @Test func saysWhenTheResultCannotBeRead() async {
+        let bar = bar()
+        let fake = FakeTable(bar.table)
+        var reads = 0
+        let mover = TopRowMover(
+            store: MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { true },
+            read: {
+                reads += 1
+                return reads == 1 ? bar.items : nil
+            }, pause: {})
+        #expect(await mover.apply(selection("A")) == .unconfirmed)
+        #expect(mover.store.hasChanges)
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / an icon that is no longer listed
+    @Test func anIconThatDisappearedIsNotCountedAsMoved() async {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        let mover = TopRowMover(
+            store: MenuOrderStore(table: fake.table, file: scratchFile()), isAllowed: { true },
+            read: {
+                var current = bar
+                current.table = fake.values ?? [:]
+                let moved = current.table != bar.table
+                return current.items.filter { !moved || $0.rowKey != FakeBar.key("A") }
+            }, pause: {})
+        #expect(await mover.apply(selection("A", "B", "E")) == .left(1))
+    }
+
+    @Test func computesAgainWhenTheTableChanges() async {
+        let bar = bar(wide: 50)
+        let fake = FakeTable(bar.table)
+        // 第 1 次讀取用來計算，第 2 次是寫入前的核對。
+        fake.intrusions[2] = { $0[FakeBar.entry("C")] = 35 }
+        #expect(await mover(fake, bar).apply(selection("A", "B", "E")) == .moved)
+        #expect(FakeBar.order(["A", "B", "C", "D", "E", "F"], in: fake.values ?? [:]) == "C D F E A B")
+
+        let restless = FakeTable(bar.table)
+        for index in 1...20 { restless.intrusions[index] = { $0["other", default: 500] += 1 } }
+        let mover = mover(restless, bar)
+        #expect(await mover.apply(selection("A", "B", "E")) == .busy)
+        #expect(restless.writes == 0 && !mover.store.hasChanges)
+    }
+
+    // spectra-scenario: top-row-order / the order is restored / the record cannot be read
+    @Test func anUnreadableRecordIsNotTakenForNoChange() async throws {
+        let file = scratchFile()
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("damaged".utf8).write(to: file)
+        let bar = bar()
+        let store = MenuOrderStore(table: FakeTable(bar.table).table, file: file)
+        let mover = TopRowMover(store: store, isAllowed: { true }, read: { bar.items }, pause: {})
+        #expect(await mover.apply(RowArrangement()) == .unavailable)
+        let editor = ArrangementEditorModel(original: RowArrangement(), order: store)
+        editor.populate([])
+        #expect(editor.canApply)
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / the same arrangement can be applied again
     @Test func editorOffersApplyWhileAssignedIconsAreInTheTopRow() throws {
         let store = MenuOrderStore(table: FakeTable(["A": 1]).table, file: scratchFile())
         let upper = CatalogIcon(key: FakeBar.key("A"), name: "上", symbol: "star", overflow: false)
@@ -127,9 +195,14 @@ struct TopRowMoverTests {
         #expect(!editor.changed && editor.canApply)
         editor.movesTop = false
         #expect(editor.canApply)
-        #expect(editor.declineAccess())
-        #expect(!store.enabled)
-        #expect(!editor.canApply)
+        // 重新讀取後，只要上排還有指定的圖示，就能再試。
+        editor.movesTop = true
+        editor.populate([hidden, upper, clock])
+        #expect(editor.canApply)
+        try store.setEnabled(false)
+        let off = ArrangementEditorModel(original: selection("A", "D"), order: store)
+        off.populate([hidden, upper, clock])
+        #expect(!off.canApply)
 
         try store.setEnabled(true)
         var fixed = RowArrangement()
@@ -144,7 +217,7 @@ struct TopRowMoverTests {
 
     @Test func editorOffersApplyWhileAnEarlierOrderIsNotRestored() throws {
         let store = MenuOrderStore(table: FakeTable(["A": 1]).table, file: scratchFile())
-        try store.apply(["A": 2], for: [FakeBar.key("A")])
+        try store.apply(["A": 2], for: [FakeBar.key("A")], basis: ["A": 1])
         let editor = ArrangementEditorModel(original: RowArrangement(), order: store)
         editor.populate([CatalogIcon(key: FakeBar.key("A"), name: "上", symbol: "star", overflow: true)])
         #expect(!editor.changed && editor.canApply)

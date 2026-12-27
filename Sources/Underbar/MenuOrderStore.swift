@@ -8,7 +8,8 @@ struct MenuOrderTable {
         path: "Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar.plist")
 
     let read: () -> [String: Double]?
-    let write: ([String: Double]) -> Void
+    /// 回傳系統是否接受。接受之後仍要重讀，才能確定內容。
+    let write: ([String: Double]) -> Bool
 
     static var system: MenuOrderTable { preferences(at: file) }
 
@@ -29,14 +30,18 @@ struct MenuOrderTable {
             },
             write: { table in
                 CFPreferencesSetValue(key, table as CFDictionary, domain, user, host)
-                CFPreferencesSynchronize(domain, user, host)
+                return CFPreferencesSynchronize(domain, user, host)
             })
     }
 }
 
 /// 保存改寫前後的數字，還原時只動仍等於 Underbar 寫入值的項目。
 struct MenuOrderStore {
-    enum Failure: Error { case refused }
+    enum Failure: Error {
+        case refused
+        /// 計算之後，順序表被其他程式改過。
+        case changedElsewhere
+    }
 
     private struct Change: Codable {
         let previous: Double
@@ -62,9 +67,13 @@ struct MenuOrderStore {
     }
 
     var enabled: Bool { (try? load())?.enabled ?? true }
-    var hasChanges: Bool { (try? load())?.changes.isEmpty == false }
-    var keys: [RowKey] { (try? load())?.keys ?? [] }
     var bookmark: Data? { (try? load())?.bookmark }
+
+    /// 改寫過、還沒還原的圖示。沒有就是 nil。紀錄讀不出來時丟出錯誤，不當成沒有改過。
+    func changedKeys() throws -> Set<RowKey>? {
+        let state = try load()
+        return state.changes.isEmpty ? nil : Set(state.keys)
+    }
 
     func setEnabled(_ enabled: Bool) throws {
         try update { $0.enabled = enabled }
@@ -74,25 +83,24 @@ struct MenuOrderStore {
         try update { $0.bookmark = bookmark }
     }
 
-    /// 先存原值再改寫。寫入後重讀，沒有生效就視為 macOS 拒絕。
-    func apply(_ values: [String: Double], for keys: [RowKey]) throws {
+    /// 先存原值再改寫，寫入後重讀確認。`basis` 是計算時用的順序表，表已經不同就不寫。
+    /// 系統沒有「內容未變才寫入」的介面，核對和寫入之間仍有極短的空窗。
+    func apply(_ values: [String: Double], for keys: [RowKey], basis: [String: Double]) throws {
         var state = try load()
-        guard let current = table.read(), values.keys.allSatisfy({ current[$0] != nil }) else {
-            throw Failure.refused
-        }
         for (entry, value) in values {
-            guard let found = current[entry] else { continue }
+            guard let found = basis[entry] else { throw Failure.changedElsewhere }
             let owned = state.changes[entry].flatMap { $0.applied == found ? $0.previous : nil }
             state.changes[entry] = Change(previous: owned ?? found, applied: value)
         }
         state.keys = keys
         try save(state)
+        guard let current = table.read() else { throw Failure.refused }
+        guard current == basis else {
+            try dropUnwritten()
+            throw Failure.changedElsewhere
+        }
         guard write(values, over: current) else {
-            // 沒有寫進去的項目，現值不等於記錄的新值，之後也不會被當成 Underbar 改的。
-            try update {
-                $0.changes = [:]
-                $0.keys = []
-            }
+            try dropUnwritten()
             throw Failure.refused
         }
     }
@@ -110,9 +118,17 @@ struct MenuOrderStore {
     }
 
     private func write(_ values: [String: Double], over current: [String: Double]) -> Bool {
-        table.write(current.merging(values) { $1 })
-        guard let saved = table.read() else { return false }
+        guard table.write(current.merging(values) { $1 }), let saved = table.read() else { return false }
         return values.allSatisfy { saved[$0.key] == $0.value }
+    }
+
+    /// 只丟掉確定沒有寫進去的紀錄。讀不到順序表就全部留著，之後還能還原。
+    private func dropUnwritten() throws {
+        guard let current = table.read() else { return }
+        try update { state in
+            state.changes = state.changes.filter { current[$0.key] == $0.value.applied }
+            if state.changes.isEmpty { state.keys = [] }
+        }
     }
 
     private func load() throws -> State {
@@ -139,18 +155,20 @@ struct MenuOrderStore {
 enum MenuOrderAccess {
     private static var opened: URL?
 
-    /// 啟用先前保存的授權。沒有授權時不碰那個檔案，也不跳出提示。
-    static func activate(_ store: MenuOrderStore) {
-        guard opened == nil, let bookmark = store.bookmark else { return }
+    /// 啟用先前保存的授權。使用者沒有選過檔案就回傳 false，呼叫端不得讀寫順序檔，即使程式本來就有權限。
+    static func activate(_ store: MenuOrderStore) -> Bool {
+        if opened != nil { return true }
+        guard let bookmark = store.bookmark else { return false }
         var stale = false
         guard
             let url = try? URL(
                 resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI], relativeTo: nil,
                 bookmarkDataIsStale: &stale), url.standardizedFileURL == MenuOrderTable.file.standardizedFileURL,
             url.startAccessingSecurityScopedResource()
-        else { return }
+        else { return false }
         opened = url
         if stale { remember(url, in: store) }
+        return true
     }
 
     enum Choice { case granted, cancelled, otherFile }
