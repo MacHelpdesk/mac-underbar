@@ -54,10 +54,7 @@ final class MenuActivationWindow: NSWindow {
                 NSScreen.screens.first { $0.frame.flippingY(primaryHeight: main.frame.maxY).contains(point) }
             } ?? NSScreen.main ?? main
         let alreadyVisible = menuWindows(for: item.pid, on: source)
-        let policy = NSApp.activationPolicy()
-        guard policy == .regular || (policy == .accessory && NSApp.setActivationPolicy(.regular)) else {
-            return false
-        }
+        guard DockIcon.shared.show(for: .menu) else { return false }
         let window = MenuActivationWindow(screen: screen)
         window.makeKeyAndOrderFront(nil)
         window.makeMain()
@@ -93,7 +90,7 @@ final class MenuActivationWindow: NSWindow {
         let handoffStarted = ProcessInfo.processInfo.systemUptime
         window.orderOut(nil)
         window.close()
-        if policy == .accessory { NSApp.setActivationPolicy(.accessory) }
+        DockIcon.shared.hide(for: .menu)
         if restore, let previous, !previous.isTerminated {
             _ = previous.activate(from: .current, options: [])
             // Dock 退出時系統可能再次選中來源螢幕後方的視窗。只在短暫交接期間、

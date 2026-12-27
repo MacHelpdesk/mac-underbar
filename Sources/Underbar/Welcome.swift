@@ -5,13 +5,18 @@ import SwiftUI
 final class WelcomeModel {
     let spacing: SpacingSettings
     let arrangementStore: ArrangementStore
+    let orderStore: MenuOrderStore
     var arrangement: RowArrangement
     var authorized = false
     var loginStatus = SMAppService.mainApp.status
     var loginError = false
 
-    init(spacing: SpacingSettings = SpacingSettings(), arrangementStore: ArrangementStore = ArrangementStore()) {
+    init(
+        spacing: SpacingSettings = SpacingSettings(), arrangementStore: ArrangementStore = ArrangementStore(),
+        orderStore: MenuOrderStore = MenuOrderStore()
+    ) {
         self.spacing = spacing
+        self.orderStore = orderStore
         self.arrangementStore = arrangementStore
         self.arrangement = (try? arrangementStore.load()) ?? RowArrangement()
     }
@@ -77,11 +82,12 @@ struct Welcome: View {
                     }
                 }
                 .sheet(isPresented: $arranging) {
-                    ArrangementEditor(original: model.arrangement, store: model.arrangementStore) { updated in
+                    ArrangementEditor(
+                        original: model.arrangement, store: model.arrangementStore, order: model.orderStore
+                    ) { updated in
                         model.arrangement = updated
                         settingsChanged()
-                        arranging = false
-                    } onCancel: {
+                    } onClose: {
                         arranging = false
                     }
                 }
@@ -128,8 +134,16 @@ private struct Explanation: View {
 
     var body: some View {
         VStack(spacing: 9) {
-            Text(verbatim: Product.name)
-                .font(.largeTitle.bold())
+            VStack(spacing: 2) {
+                Text(verbatim: Product.name)
+                    .font(.largeTitle.bold())
+                if let version = Product.version() {
+                    Text("版本 \(version)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
             let seconds = Double(delayTenths) / 10
             Text("游標在右上角停留 \(seconds, format: .number) 秒，第二排就會展開。\n點雙箭頭可往左展開全部圖示，用完會自動收起。")
                 .multilineTextAlignment(.center)

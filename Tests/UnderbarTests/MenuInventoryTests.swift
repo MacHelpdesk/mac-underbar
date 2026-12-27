@@ -43,6 +43,16 @@ struct MenuInventoryTests {
         #expect(Set(here.compactMap(\.rowKey)) == Set(there.compactMap(\.rowKey)))
     }
 
+    @Test func placeAndWidthComeFromThisScreenOnly() {
+        var here = button(1, top: true)
+        (here.width, here.place) = (24, 0)
+        var there = [button(0), button(1)]
+        for index in there.indices { (there[index].width, there[index].place) = (60, index) }
+        let catalog = MenuInventory.merge([[here], there], current: 0, sources: sources).map(\.item)
+        #expect(catalog.map(\.place) == [nil, 0])
+        #expect(catalog.map(\.width) == [0, 24])
+    }
+
     @Test func missingOnTheLargestScreenIsStillIncluded() {
         let menus = [
             [button(0), button(1), button(2)], [button(3, top: true), button(1)], [button(2), button(4)],

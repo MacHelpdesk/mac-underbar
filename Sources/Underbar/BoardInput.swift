@@ -37,7 +37,7 @@ final class BoardPointerView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, let event = NSApp.currentEvent,
+        guard !isHidden, !editor.applying, let event = NSApp.currentEvent,
             [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type),
             let superview
         else { return nil }

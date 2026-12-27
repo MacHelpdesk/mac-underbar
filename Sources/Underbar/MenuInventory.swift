@@ -54,6 +54,8 @@ struct MenuInventory {
                 // 在別處看得到不代表在這裡也看得到。
                 chosen.isOverflow = true
                 chosen.nativeX = 0
+                chosen.width = 0
+                chosen.place = nil
             }
             candidates[chosen.id] = [chosen.id] + variants.compactMap { $0.id == chosen.id ? nil : $0.id }
             buttons.append(chosen)
