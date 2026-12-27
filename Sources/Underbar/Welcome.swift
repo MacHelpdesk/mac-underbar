@@ -134,8 +134,16 @@ private struct Explanation: View {
 
     var body: some View {
         VStack(spacing: 9) {
-            Text(verbatim: Product.name)
-                .font(.largeTitle.bold())
+            VStack(spacing: 2) {
+                Text(verbatim: Product.name)
+                    .font(.largeTitle.bold())
+                if let version = Product.version() {
+                    Text("版本 \(version)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
             let seconds = Double(delayTenths) / 10
             Text("游標在右上角停留 \(seconds, format: .number) 秒，第二排就會展開。\n點雙箭頭可往左展開全部圖示，用完會自動收起。")
                 .multilineTextAlignment(.center)

@@ -2,6 +2,14 @@ import SwiftUI
 
 enum Product {
     static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Underbar"
+
+    /// 版本與組建編號，例如「0.6.0（16）」。同一個版本的測試版與正式版靠組建編號分辨。
+    static func version(in info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
+        guard let version = info?["CFBundleShortVersionString"] as? String,
+            let build = info?["CFBundleVersion"] as? String
+        else { return nil }
+        return "\(version)（\(build)）"
+    }
 }
 
 @main
