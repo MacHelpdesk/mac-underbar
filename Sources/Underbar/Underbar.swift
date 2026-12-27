@@ -60,6 +60,7 @@ final class Underbar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         permissionCheck?.cancel()
         permissionCheck = nil
         welcome = nil
+        DockIcon.shared.hide(for: .settings)
         if !model.authorized { NSApp.terminate(nil) }
     }
 
@@ -98,6 +99,8 @@ final class Underbar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.center()
             welcome = window
         }
+        // 視窗開著時留在 Dock，被其他視窗蓋住才找得回來。
+        _ = DockIcon.shared.show(for: .settings)
         NSApp.activate()
         welcome?.makeKeyAndOrderFront(nil)
         if !model.authorized, permissionCheck == nil {
