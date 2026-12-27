@@ -8,7 +8,9 @@ macOS 27 shows the icons on the right side of the menu bar from right to left un
 
 ### Requirement: Assigned icons are ordered behind the icons that are not assigned
 
-When a selection is applied, Underbar SHALL compute new numbers for the display that is previewed. From right to left the order SHALL be: the icons of the top row that are not assigned, the collapsed icons that are not assigned, the widest assigned icon, the other assigned icons of the top row, the other assigned icons that were collapsed. Each group SHALL keep its order. An icon SHALL keep its number when that number already fits this order, and an icon that needs a new one SHALL get it directly behind its neighbour on the right, in front of the next entry of the table, whether or not that entry belongs to a known icon. When the entry of a collapsed assigned icon is not known, the icons that are not assigned and the widest assigned icon SHALL be placed to the right of it. No icon SHALL be placed behind an entry of the table that was behind every collapsed icon, because macOS lists a limited number of icons and drops the ones with the largest numbers.
+When a selection is applied, Underbar SHALL compute new numbers for the display that is previewed. From right to left the order SHALL be: the icons of the top row that are not assigned, the collapsed icons that are not assigned, the widest assigned icon, the other assigned icons of the top row, the other assigned icons that were collapsed. Each group SHALL keep its order. An icon SHALL keep its number when that number already fits this order, and an icon that needs a new one SHALL get it directly behind its neighbour on the right, in front of the next entry of the table, whether or not that entry belongs to a known icon. When the entry of an icon is not known, every number that it can have SHALL count: a collapsed assigned icon SHALL be to the left of the widest assigned icon, and an icon that stays in the top row SHALL be to the right of it. When no number meets this, or when no number fits between two entries, nothing SHALL be changed. No icon SHALL be placed behind an entry of the table that was behind every collapsed icon, because macOS lists a limited number of icons and drops the ones with the largest numbers.
+
+The icons of one app SHALL keep their order from left to right, because the bottom row tells them apart by it. An assigned icon SHALL therefore stay in the top row while an icon of the same app to the left of it is there and is not assigned, the collapsed icons of an app SHALL be placed behind the boundary together with its assigned icons, and when the widest assigned icon has an icon of its app to the right of it, the next widest SHALL be at the boundary.
 
 Nothing SHALL be computed when no assigned icon is in the top row, or when macOS collapses nothing. The clock and Control Center SHALL never be moved.
 
@@ -35,6 +37,18 @@ Nothing SHALL be computed when no assigned icon is in the top row, or when macOS
 - **WHEN** the numbers are computed
 - **THEN** the numbers of E, D and A are between 20 and 30 and increase in this order, and the entries of U keep theirs
 
+##### Example: no certain collapsed icon
+
+- **GIVEN** the top row A(10) B(20), one collapsed icon U, two entries 30 and 40 that both fit U, and the selection A, U
+- **WHEN** the numbers are computed
+- **THEN** the number of A is between 20 and 30, and only A has a new number
+
+##### Example: two icons of one app
+
+- **GIVEN** from right to left two icons of the app S in the top row and the collapsed icon C
+- **WHEN** the numbers are computed for a selection with the right icon of S, the left one, and both
+- **THEN** nothing changes for the right one alone, only the left one moves for the left one, and both are behind C in their order for both
+
 ##### Example: no change without a reason
 
 - **GIVEN** a selection whose icons are all collapsed, a display without collapsed icons, and a selection that contains only the clock
@@ -43,14 +57,14 @@ Nothing SHALL be computed when no assigned icon is in the top row, or when macOS
 
 ##### Example: random menu bars keep the order
 
-- **GIVEN** 500 menu bars made from a fixed seed, with random widths, numbers, equal numbers and selections
+- **GIVEN** 500 menu bars made from a fixed seed, with random widths, numbers, equal numbers, apps with several icons, entries without an icon and selections
 - **WHEN** the numbers are computed
-- **THEN** each result has the order that this requirement describes, and no number is larger than that of the first entry behind the collapsed icons
+- **THEN** each result has the complete order that this requirement describes, and no number is larger than that of the first entry behind the collapsed icons
 
 ---
 ### Requirement: An icon is changed only when its entry is certain
 
-Underbar SHALL match an icon with an entry of the table by the bundle identifier of its app, or by the name of the system item. When the app has more entries than icons, Underbar SHALL use the entry whose number lies between the numbers of the icons next to it, and only when there is exactly one. An icon without a certain entry SHALL keep its place and SHALL NOT stop the others.
+Underbar SHALL match an icon with an entry of the table by the bundle identifier of its app, or by the name of the system item. When the app has as many entries as icons and their numbers differ, they SHALL be matched in order. When the app has more entries than icons, or equal numbers, Underbar SHALL use the entry whose number lies between the numbers of the icons next to it, system items of the top row included, and only when there is exactly one that no other icon of the app can have. When the app has fewer entries than icons, none of its icons SHALL have an entry. An icon without a certain entry SHALL keep its place and SHALL NOT stop the others.
 
 #### Scenario: an app has several entries
 
@@ -63,6 +77,18 @@ Underbar SHALL match an icon with an entry of the table by the bundle identifier
 - **WHEN** the icons are matched
 - **THEN** B has the entry 20
 
+##### Example: a system icon as the neighbour
+
+- **GIVEN** the icons A(10), B and the battery(30) in the top row from right to left, and the entries 20 and 90 of B
+- **WHEN** the icons are matched
+- **THEN** B has the entry 20
+
+##### Example: equal numbers and missing entries
+
+- **GIVEN** two icons of the app S, and either two entries of S with the same number or one entry
+- **WHEN** the icons are matched
+- **THEN** no icon of S has an entry, and the other icons keep theirs
+
 ##### Example: two entries fit
 
 - **GIVEN** the icons A(10), B and C(30) from right to left, and the entries 15 and 20 of B
@@ -72,9 +98,9 @@ Underbar SHALL match an icon with an entry of the table by the bundle identifier
 ---
 ### Requirement: The previous order can be restored
 
-Before it writes, Underbar SHALL store the previous number and the new number of each entry it changes in its own settings folder. It SHALL change only these entries and SHALL keep every other entry as it finds it. After writing it SHALL read the table again, and when the new numbers are not there it SHALL report that the change was refused.
+Before it writes, Underbar SHALL store the previous number and the new number of each entry it changes in its own settings folder. It SHALL change only these entries and SHALL keep every other entry as it finds it. It SHALL write only when the table is the one that the numbers were computed from, and SHALL compute them again otherwise. After writing it SHALL read the table again, and when the new numbers are not there it SHALL report that the change was refused. It SHALL drop a stored previous number only when the table shows that the new number is not there, and SHALL keep it when the table cannot be read.
 
-Underbar SHALL restore the previous numbers before it computes a new order, when 「還原預設」 or 「上排以外全部」 is applied, and when the user switches off changing the top row and applies. It SHALL restore only entries that still have the number it wrote.
+Underbar SHALL restore the previous numbers before it computes a new order, when 「還原預設」 or 「上排以外全部」 is applied, and when the user switches off changing the top row and applies. It SHALL restore only entries that still have the number it wrote. When its own settings cannot be read, it SHALL say so and SHALL NOT report that there was nothing to restore.
 
 #### Scenario: the order is restored
 
@@ -93,6 +119,24 @@ Underbar SHALL restore the previous numbers before it computes a new order, when
 - **WHEN** the order is restored
 - **THEN** A has the number 27, and no previous number is stored any more
 
+##### Example: a write that cannot be confirmed keeps the record
+
+- **GIVEN** a table that takes a write and cannot be read afterwards, and a table that takes only one of two numbers
+- **WHEN** a change is applied to each of them, and restored once the table can be read
+- **THEN** both are reported as refused, and the tables have their previous numbers again
+
+##### Example: the table changed after the numbers were computed
+
+- **GIVEN** numbers computed from a table in which something else has changed an entry since
+- **WHEN** they are applied
+- **THEN** nothing is written and no previous number is stored
+
+##### Example: the record cannot be read
+
+- **GIVEN** a damaged file of previous numbers
+- **WHEN** the default is applied
+- **THEN** the outcome is that it is unavailable, not that nothing had to be restored
+
 ##### Example: a refused write is reported
 
 - **GIVEN** a table that ignores what is written
@@ -102,9 +146,9 @@ Underbar SHALL restore the previous numbers before it computes a new order, when
 ---
 ### Requirement: The result is read from the menu bar
 
-After the numbers are written, Underbar SHALL read the menu bar again until no assigned icon is in the top row, for at least 2 seconds. When some are left, the window SHALL stay open and say how many. It SHALL distinguish the case that no icon moved from the case that some are left.
+After the numbers are written, Underbar SHALL read the menu bar again until every icon that had to leave is listed as collapsed, for at least 2 seconds. An icon that is not listed any more SHALL NOT count as moved. When some are left, the window SHALL stay open and say how many, and 「套用」 SHALL stay available for the same arrangement. It SHALL distinguish the cases that no icon moved, that some are left, and that the menu bar could not be read. While a change is applied, the window SHALL NOT read the icons again or change the arrangement.
 
-When the table cannot be read, or a write is refused, Underbar SHALL keep the stored arrangement, SHALL say that the order file has to be selected once, and SHALL offer to go on with the bottom row only.
+Underbar SHALL read and write the table only after the user has selected the file, even when the process could read it without that. When the file was not selected, the table cannot be read, or a write is refused, Underbar SHALL keep the stored arrangement, SHALL say that the order file has to be selected once, and SHALL offer to go on with the bottom row only this time, without switching the top row off for later.
 
 #### Scenario: a selection is applied
 
@@ -131,9 +175,27 @@ When the table cannot be read, or a write is refused, Underbar SHALL keep the st
 
 ##### Example: the file was not selected
 
-- **GIVEN** a table that cannot be read
+- **GIVEN** a table that cannot be read, and a table that could be read although the file was not selected
 - **WHEN** a selection with an icon of the top row is applied
 - **THEN** the outcome is that access is needed, and nothing is written
+
+##### Example: the menu bar cannot be read afterwards
+
+- **GIVEN** a menu bar that cannot be read after the numbers were written
+- **WHEN** a selection is applied
+- **THEN** the outcome is that it is unconfirmed, and the previous numbers are stored
+
+##### Example: an icon that is no longer listed
+
+- **GIVEN** three assigned icons, one of which is not listed any more after the change
+- **WHEN** the selection is applied
+- **THEN** the outcome is that one is left
+
+##### Example: the same arrangement can be applied again
+
+- **GIVEN** a stored arrangement with an icon that is still in the top row
+- **WHEN** the icons are read again
+- **THEN** 「套用」 is available
 
 ##### Example: an earlier change is undone first
 
