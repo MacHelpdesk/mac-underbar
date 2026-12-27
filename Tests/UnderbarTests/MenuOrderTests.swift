@@ -74,6 +74,34 @@ struct MenuOrderTests {
         #expect(value > 30 && value < 40)
     }
 
+    // spectra-scenario: top-row-order / assigned icons are in the top row / an uncertain entry stays behind the boundary
+    @Test func uncertainEntriesStayBehindTheBoundary() throws {
+        // 由右到左 A 在上排，C、U、E、D 收起。U 有兩筆紀錄，分不出是哪一筆。E 沒有指定，要移到 U 的右邊。
+        let items = [
+            item("app.D", place: 0, left: true, width: 70), item("app.E", place: 1, left: true),
+            item("app.U", place: 2, left: true), item("app.C", place: 3, left: true), item("app.A", place: 4),
+        ]
+        var table = [
+            FakeBar.entry("A"): 10.0, FakeBar.entry("C"): 20, "status:U::one": 30, "status:U::two": 40,
+            FakeBar.entry("E"): 50, FakeBar.entry("D"): 60,
+        ]
+        let assigned = Set(["A", "D", "U"].map(FakeBar.key))
+        let changes = MenuOrder.changes(items, assigned: assigned, table: table)
+        #expect(Set(changes.keys) == Set(["A", "D", "E"].map(FakeBar.entry)))
+        let values = try ["E", "D", "A"].map { try #require(changes[FakeBar.entry($0)]) }
+        #expect(values == values.sorted() && values[0] > 20 && values[2] < 30)
+
+        // U 在所有認得的收起圖示右邊時，交界也要在它右邊。
+        table[FakeBar.entry("C")] = 45
+        let first = [items[0], items[1], items[3], items[2], items[4]].enumerated().map { index, item in
+            var item = item
+            item.place = index
+            return item
+        }
+        let earlier = MenuOrder.changes(first, assigned: assigned, table: table)
+        #expect(["C", "E", "D", "A"].allSatisfy { (earlier[FakeBar.entry($0)] ?? 99) < 30 })
+    }
+
     // spectra-scenario: top-row-order / assigned icons are in the top row / no change without a reason
     @Test func leavesTheOrderAloneWithoutAReason() {
         let table = [

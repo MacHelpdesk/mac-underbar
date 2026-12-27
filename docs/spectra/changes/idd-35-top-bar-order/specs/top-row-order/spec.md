@@ -6,7 +6,7 @@ macOS 27 shows the icons on the right side of the menu bar from right to left un
 
 ### Requirement: Assigned icons are ordered behind the icons that are not assigned
 
-When a selection is applied, Underbar SHALL compute new numbers for the display that is previewed. From right to left the order SHALL be: the icons of the top row that are not assigned, the collapsed icons that are not assigned, the widest assigned icon, the other assigned icons of the top row, the other assigned icons that were collapsed. Each group SHALL keep its order. An icon SHALL keep its number when that number already fits this order, and an icon that needs a new one SHALL get it between its neighbours. No icon SHALL be placed behind an entry of the table that was behind every collapsed icon, because macOS lists a limited number of icons and drops the ones with the largest numbers.
+When a selection is applied, Underbar SHALL compute new numbers for the display that is previewed. From right to left the order SHALL be: the icons of the top row that are not assigned, the collapsed icons that are not assigned, the widest assigned icon, the other assigned icons of the top row, the other assigned icons that were collapsed. Each group SHALL keep its order. An icon SHALL keep its number when that number already fits this order, and an icon that needs a new one SHALL get it directly behind its neighbour on the right, in front of the next entry of the table, whether or not that entry belongs to a known icon. When the entry of a collapsed assigned icon is not known, the icons that are not assigned and the widest assigned icon SHALL be placed to the right of it. No icon SHALL be placed behind an entry of the table that was behind every collapsed icon, because macOS lists a limited number of icons and drops the ones with the largest numbers.
 
 Nothing SHALL be computed when no assigned icon is in the top row, or when macOS collapses nothing. The clock and Control Center SHALL never be moved.
 
@@ -26,6 +26,12 @@ Nothing SHALL be computed when no assigned icon is in the top row, or when macOS
 - **GIVEN** the top row A(10) B(20), the collapsed icon C(30), an entry X(40) of the table without an icon on the display, and the selection A
 - **WHEN** the numbers are computed
 - **THEN** the number of A is between 30 and 40, and only A has a new number
+
+##### Example: an uncertain entry stays behind the boundary
+
+- **GIVEN** the top row A(10), the collapsed icons C(20), U, E(50) and D(60, the widest), two entries 30 and 40 that both fit U, and the selection A, D, U
+- **WHEN** the numbers are computed
+- **THEN** the numbers of E, D and A are between 20 and 30 and increase in this order, and the entries of U keep theirs
 
 ##### Example: no change without a reason
 

@@ -111,16 +111,33 @@ enum MenuOrder {
         }
         let sequence = hidden.filter { !$0.isAssigned } + picked
 
+        // 指定了、卻對不到紀錄的收起圖示動不了。交界要在它右邊，否則它會跟著空位跑進上排。
+        let uncertain = items.filter { item in
+            guard item.isOverflow, names[item.id] == nil, let key = item.rowKey, key.source.hasPrefix("app.")
+            else { return false }
+            return assigned.contains(key)
+        }.compactMap(\.place).max()
+
         let own = Set(sequence.map(\.entry))
         let others = table.filter { !own.contains($0.key) }.values
-        let top = placed.filter { !$0.isOverflow && !$0.isAssigned }.map(\.value).max()
-        let floor = [others.filter { $0 < first }.max(), top].compactMap { $0 }.max()
+        let hiddenFront = hidden.filter { !$0.entry.hasPrefix("module:") }.map(\.place).max() ?? 0
+        let floor: Double?
+        if let uncertain, uncertain > hiddenFront {
+            // 連最右邊的收起圖示都在它左邊，就緊接在上排之後。
+            floor = placed.filter { !$0.isOverflow }.map(\.value).max()
+        } else {
+            let top = placed.filter { !$0.isOverflow && !$0.isAssigned }.map(\.value).max()
+            floor = [others.filter { $0 < first }.max(), top].compactMap { $0 }.max()
+        }
         // 不排到收起圖示後面的項目之後。macOS 只列出一定數量的圖示，排在最後的會整個消失。
         let ceiling = others.filter { $0 > last }.min()
 
         let values = sequence.map(\.value)
-        let kept = longestIncreasing(values) { value in
-            (floor.map { value > $0 } ?? true) && (ceiling.map { value < $0 } ?? true)
+        let boundary = sequence.count - picked.count
+        let kept = longestIncreasing(values) { index in
+            let settled = index > boundary || uncertain.map { sequence[index].place > $0 } ?? true
+            return settled && (floor.map { values[index] > $0 } ?? true)
+                && (ceiling.map { values[index] < $0 } ?? true)
         }
         var result = values
         var start = 0
@@ -131,9 +148,10 @@ enum MenuOrder {
             }
             let end = (start..<values.count).first(where: kept.contains) ?? values.count
             let count = Double(end - start)
-            let upper = end < values.count ? values[end] : ceiling
-            let lower =
-                start > 0 ? result[start - 1] : floor ?? (upper ?? first) - count - 1
+            let next = end < values.count ? values[end] : ceiling
+            let lower = start > 0 ? result[start - 1] : floor ?? (next ?? first) - count - 1
+            // 緊接在右邊鄰居之後，不越過表中的下一個項目。越過了，對不到圖示的項目就會被擠進上排。
+            let upper = (others.filter { $0 > lower } + [next].compactMap { $0 }).min()
             let step = ((upper ?? lower + count + 1) - lower) / (count + 1)
             for index in start..<end { result[index] = lower + step * Double(index - start + 1) }
             start = end
@@ -149,10 +167,10 @@ enum MenuOrder {
     }
 
     /// 最長的遞增子序列。這些圖示已經符合新順序，數字不必改。
-    private static func longestIncreasing(_ values: [Double], where usable: (Double) -> Bool) -> Set<Int> {
+    private static func longestIncreasing(_ values: [Double], where usable: (Int) -> Bool) -> Set<Int> {
         var length = [Int](repeating: 0, count: values.count)
         var previous = [Int?](repeating: nil, count: values.count)
-        for index in values.indices where usable(values[index]) {
+        for index in values.indices where usable(index) {
             length[index] = 1
             for earlier in 0..<index
             where length[earlier] > 0 && values[earlier] < values[index] && length[earlier] + 1 > length[index] {
