@@ -5,21 +5,15 @@ import Foundation
 struct TopRowMover {
     enum Outcome: Equatable {
         case unchanged, moved, restored
-        /// 還有這麼多個可以移動的指定圖示不能確認已經離開上排。
-        case left(Int)
-        /// 新順序已寫入，但選單列沒有任何變化，這麼多個還在上排。
+        /// 還有這麼多個可以移動的指定圖示留在上排，另外有幾個不在清單中，無法確認。
+        case left(Int, unlisted: Int)
+        /// 新順序已寫入，但圖示的次序沒有變，這麼多個還在上排。
         case notFollowed(Int)
         /// 新順序已寫入，但之後讀不到選單列。
         case unconfirmed
         /// 順序表一直被其他程式更動。
         case busy
         case needsAccess, unavailable
-    }
-
-    private struct Appearance: Equatable {
-        let key: RowKey?
-        let isOverflow: Bool
-        let x: CGFloat
     }
 
     let store: MenuOrderStore
@@ -46,13 +40,14 @@ struct TopRowMover {
             await pause()
             await pause()
         }
-        for _ in 0..<3 {
-            guard let fresh = changed == nil ? items : await read() else { return .unavailable }
+        for attempt in 0..<3 {
+            // 順序表變了，圖示的位置也可能變了，所以重算前要重讀。
+            guard let fresh = attempt == 0 && changed == nil ? items : await read() else { return .unavailable }
             let waiting = Set(MenuOrder.waiting(fresh, assigned: assigned).compactMap(\.rowKey))
             guard !waiting.isEmpty else { return changed == nil ? .unchanged : .restored }
             guard isAllowed(), let table = store.table.read() else { return .needsAccess }
             let changes = MenuOrder.changes(fresh, assigned: assigned, table: table)
-            guard !changes.isEmpty else { return .left(waiting.count) }
+            guard !changes.isEmpty else { return .left(waiting.count, unlisted: 0) }
             do {
                 try store.apply(changes, for: arrangement.keys, basis: table)
                 return await confirm(waiting, assigned: assigned, before: fresh)
@@ -70,18 +65,25 @@ struct TopRowMover {
     /// 只有在清單裡看到它已經收起，才算離開上排。找不到不算。
     private func confirm(_ waiting: Set<RowKey>, assigned: Set<RowKey>, before: [StatusItem]) async -> Outcome {
         var latest: [StatusItem]?
-        var left = waiting
+        // 空位可能由另一個指定的圖示補上，所以每次重算有哪些在上排。
+        var onTop = waiting
+        var unlisted = Set<RowKey>()
         for _ in 0..<5 {
             await pause()
             guard let items = await read() else { continue }
             latest = items
-            let collapsed = Set(items.filter { $0.isOverflow && $0.place != nil }.compactMap(\.rowKey))
-            left = waiting.subtracting(collapsed)
-                .union(MenuOrder.waiting(items, assigned: assigned).compactMap(\.rowKey))
-            if left.isEmpty { return .moved }
+            onTop = Set(MenuOrder.waiting(items, assigned: assigned).compactMap(\.rowKey))
+            unlisted = waiting.subtracting(items.filter { $0.place != nil }.compactMap(\.rowKey))
+            if onTop.isEmpty, unlisted.isEmpty { return .moved }
         }
         guard let latest else { return .unconfirmed }
-        return latest.map(appearance) == before.map(appearance) ? .notFollowed(left.count) : .left(left.count)
+        // 清單本身會增減，只比較前後都有的圖示。
+        let common = Set(MenuOrder.sequence(before)).intersection(MenuOrder.sequence(latest))
+        let isSameOrder =
+            MenuOrder.sequence(before).filter(common.contains)
+            == MenuOrder.sequence(latest).filter(common.contains)
+        return onTop == waiting && isSameOrder
+            ? .notFollowed(onTop.count) : .left(onTop.count, unlisted: unlisted.count)
     }
 
     private func restore() -> Outcome? {
@@ -94,9 +96,5 @@ struct TopRowMover {
         } catch {
             return .unavailable
         }
-    }
-
-    private func appearance(_ item: StatusItem) -> Appearance {
-        Appearance(key: item.rowKey, isOverflow: item.isOverflow, x: item.nativeX)
     }
 }

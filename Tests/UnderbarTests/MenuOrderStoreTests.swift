@@ -155,6 +155,40 @@ struct MenuOrderStoreTests {
         }
         #expect(fake.writes == 0)
         #expect(!store.hasChanges)
+        // 其他程式剛好寫了同一個數字，那也不是 Underbar 改的。
+        let same = FakeTable(["A": 35])
+        let other = MenuOrderStore(table: same.table, file: scratchFile())
+        #expect(throws: MenuOrderStore.Failure.changedElsewhere) {
+            try other.apply(["A": 35], for: [], basis: ["A": 10])
+        }
+        #expect(!other.hasChanges)
+        try other.restore()
+        #expect(same.values == ["A": 35])
+    }
+
+    @Test func aRefusedWriteKeepsTheEarlierRecord() throws {
+        let fake = FakeTable(["A": 10])
+        let store = MenuOrderStore(table: fake.table, file: scratchFile())
+        try store.apply(["A": 25], for: [])
+        fake.ignoresWrites = true
+        #expect(throws: MenuOrderStore.Failure.refused) { try store.apply(["A": 31], for: []) }
+        fake.ignoresWrites = false
+        try store.restore()
+        #expect(fake.values == ["A": 10])
+    }
+
+    // spectra-scenario: top-row-order / the order is restored / the folder of the record cannot be read
+    @MainActor @Test func aRecordThatCannotBeReachedIsNotTakenForNone() throws {
+        // 路徑中間是一個檔案，不是資料夾，所以讀不到也不能說沒有紀錄。
+        let blocked = scratchFile()
+        try FileManager.default.createDirectory(
+            at: blocked.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: blocked)
+        let store = MenuOrderStore(
+            table: FakeTable([:]).table, file: blocked.appending(path: "menu-order.plist"))
+        #expect(throws: (any Error).self) { try store.changedKeys() }
+        #expect(!MenuOrderAccess.remember(blocked, in: store))
+        #expect(try MenuOrderStore(table: FakeTable([:]).table, file: scratchFile()).changedKeys() == nil)
     }
 
     @Test func refusesToOverwriteASettingsFileItCannotRead() throws {

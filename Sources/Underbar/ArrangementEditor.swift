@@ -68,7 +68,10 @@ final class ArrangementEditorModel {
     /// 套用時一起把指定的圖示移出上排。
     var movesTop: Bool
     private var savedMovesTop: Bool
-    private var orderChanged: Bool
+    /// 還沒還原的改寫。讀不出來時是 nil。
+    private var orderRecord: OrderRecord?
+    /// 上次套用沒有完成，同一份排列可以再套用。
+    private var isUnfinished = false
     private(set) var applying = false
     var askingAccess = false
     struct Display: Identifiable {
@@ -111,7 +114,7 @@ final class ArrangementEditorModel {
         draft = original
         movesTop = order?.enabled ?? false
         savedMovesTop = order?.enabled ?? false
-        orderChanged = order.map(Self.needsRestore) ?? false
+        orderRecord = Self.record(of: order)
     }
 
     /// 系統分組供還原使用。排列視窗只在一個區域顯示每個圖示。
@@ -139,16 +142,21 @@ final class ArrangementEditorModel {
         return CGFloat(rows * 41 + 8)
     }
     var changed: Bool { draft != original }
-    /// 紀錄讀不出來時也算，讓使用者按「套用」後看到原因。
-    private static func needsRestore(_ order: MenuOrderStore) -> Bool {
-        do { return try order.changedKeys() != nil } catch { return true }
+    private struct OrderRecord { let keys: Set<RowKey>? }
+    private static func record(of order: MenuOrderStore?) -> OrderRecord? {
+        guard let order else { return OrderRecord(keys: nil) }
+        do { return OrderRecord(keys: try order.changedKeys()) } catch { return nil }
     }
     var adjustsTop: Bool { movesTop && draft.usesSelection }
     /// 排列沒有變更時，只要上排還沒跟上，仍然可以再套用一次。
     var canApply: Bool {
         guard loaded, !loading, !applying else { return false }
-        if changed || movesTop != savedMovesTop { return true }
-        guard adjustsTop else { return orderChanged }
+        if changed || movesTop != savedMovesTop || isUnfinished { return true }
+        // 紀錄讀不出來時，按「套用」會說明原因。
+        guard let orderRecord else { return true }
+        guard adjustsTop else { return orderRecord.keys != nil }
+        // 上次的改寫屬於另一份清單，還沒有還原。
+        if let keys = orderRecord.keys, keys != Set(draft.keys) { return true }
         return bottom.contains { $0.staysOnTop && ($0.key.map(MenuOrder.canMove) ?? false) }
     }
     var missingCount: Int { bottom.filter(\.unavailable).count }
@@ -167,7 +175,7 @@ final class ArrangementEditorModel {
         }
         loaded = true
         hint = nil
-        message = nil
+        message = orderRecord == nil ? String(localized: "讀不到上排的還原紀錄，不能調整或還原上排。") : nil
     }
 
     func refresh(on selected: CGDirectDisplayID? = nil) async {
@@ -274,15 +282,28 @@ final class ArrangementEditorModel {
                 return snapshot.items
             })
         let outcome = await mover.apply(draft)
-        orderChanged = Self.needsRestore(order)
+        orderRecord = Self.record(of: order)
+        if case .left = outcome { await reload(on: displayID) }
+        return report(outcome)
+    }
+
+    /// 說明結果。全部完成才回傳 true。
+    func report(_ outcome: TopRowMover.Outcome) -> Bool {
         switch outcome {
         case .unchanged, .moved, .restored:
+            isUnfinished = false
             return true
         case .needsAccess:
             askingAccess = true
-        case .left(let count):
-            await reload(on: displayID)
-            message = String(localized: "還有 \(count) 個留在上排。可能是空位還夠，或無法確定怎麼移動它。")
+        case .left(let count, let unlisted):
+            var lines = [String]()
+            if count > 0 {
+                lines.append(String(localized: "還有 \(count) 個留在上排。可能是空位還夠，或無法確定怎麼移動它。"))
+            }
+            if unlisted > 0 {
+                lines.append(String(localized: "有 \(unlisted) 個暫時不在清單中，無法確認。請按「重新讀取」。"))
+            }
+            message = lines.joined(separator: "\n")
         case .notFollowed(let count):
             message = String(localized: "已寫入新順序，但選單列沒有變化，還有 \(count) 個在上排。可能要登出再登入。")
         case .unconfirmed:
@@ -292,21 +313,27 @@ final class ArrangementEditorModel {
         case .unavailable:
             message = String(localized: "讀不到選單列或還原紀錄，上排沒有調整。下排已儲存。")
         }
+        isUnfinished = true
         return false
     }
 
     /// 使用者親自在檔案面板選取順序檔，之後不必再選。
     func grantAccess() async -> Bool {
         guard let order else { return false }
-        switch MenuOrderAccess.request(order) {
+        let choice = MenuOrderAccess.request(order)
+        switch choice {
         case .cancelled:
             message = String(localized: "上排沒有調整。下排已儲存。")
             return false
         case .otherFile:
             message = String(localized: "選到的不是 com.apple.MenuBar.plist，上排沒有調整。")
             return false
-        case .granted:
-            if await adjustTopRow() { return true }
+        case .granted, .once:
+            if await adjustTopRow() {
+                guard choice == .once else { return true }
+                message = String(localized: "上排已調整，但授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。")
+                return false
+            }
             if askingAccess {
                 askingAccess = false
                 message = String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再套用一次。")

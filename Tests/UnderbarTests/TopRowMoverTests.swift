@@ -48,7 +48,7 @@ struct TopRowMoverTests {
         let fake = FakeTable(bar.table)
         // 未指定的只剩 C 與 D，共 40 點，還放得下一個 20 點的圖示。
         let outcome = await mover(fake, bar).apply(selection("A", "B", "E", "F"))
-        #expect(outcome == .left(1))
+        #expect(outcome == .left(1, unlisted: 0))
     }
 
     // spectra-scenario: top-row-order / a selection is applied / macOS does not follow
@@ -57,6 +57,16 @@ struct TopRowMoverTests {
         let fake = FakeTable(bar.table)
         let outcome = await mover(fake, bar, follows: false).apply(selection("A", "B"))
         #expect(outcome == .notFollowed(2))
+
+        // 無關的圖示暫時不在清單中，結果一樣。
+        var reads = 0
+        let flickering = TopRowMover(
+            store: MenuOrderStore(table: FakeTable(bar.table).table, file: scratchFile()), isAllowed: { true },
+            read: {
+                reads += 1
+                return bar.items.filter { reads == 1 || $0.rowKey != FakeBar.key("F") }
+            }, pause: {})
+        #expect(await flickering.apply(selection("A", "B")) == .notFollowed(2))
     }
 
     // spectra-scenario: top-row-order / a selection is applied / the file was not selected
@@ -148,7 +158,7 @@ struct TopRowMoverTests {
                 let moved = current.table != bar.table
                 return current.items.filter { !moved || $0.rowKey != FakeBar.key("A") }
             }, pause: {})
-        #expect(await mover.apply(selection("A", "B", "E")) == .left(1))
+        #expect(await mover.apply(selection("A", "B", "E")) == .left(0, unlisted: 1))
     }
 
     @Test func computesAgainWhenTheTableChanges() async {
@@ -158,6 +168,13 @@ struct TopRowMoverTests {
         fake.intrusions[2] = { $0[FakeBar.entry("C")] = 35 }
         #expect(await mover(fake, bar).apply(selection("A", "B", "E")) == .moved)
         #expect(FakeBar.order(["A", "B", "C", "D", "E", "F"], in: fake.values ?? [:]) == "C D F E A B")
+
+        // 其他程式把 A 移到收起區之後，A 已經不必再移。重算前要重讀圖示的位置。
+        let moved = FakeTable(bar.table)
+        moved.intrusions[2] = { $0[FakeBar.entry("A")] = 55 }
+        let settled = self.mover(moved, bar)
+        #expect(await settled.apply(selection("A", "E")) == .unchanged)
+        #expect(moved.writes == 0 && !settled.store.hasChanges)
 
         let restless = FakeTable(bar.table)
         for index in 1...20 { restless.intrusions[index] = { $0["other", default: 500] += 1 } }
@@ -178,7 +195,11 @@ struct TopRowMoverTests {
         #expect(await mover.apply(RowArrangement()) == .unavailable)
         let editor = ArrangementEditorModel(original: RowArrangement(), order: store)
         editor.populate([])
-        #expect(editor.canApply)
+        #expect(editor.canApply && editor.message != nil)
+        // 使用自選圖示、上排也沒有要移的圖示時，一樣要說明。
+        let custom = ArrangementEditorModel(original: selection("D"), order: store)
+        custom.populate([CatalogIcon(key: FakeBar.key("D"), name: "左", symbol: "star", overflow: true)])
+        #expect(custom.canApply && custom.message != nil)
     }
 
     // spectra-scenario: top-row-order / a selection is applied / the same arrangement can be applied again
@@ -213,6 +234,26 @@ struct TopRowMoverTests {
         let unaware = ArrangementEditorModel(original: selection("A"))
         unaware.populate([hidden, upper, clock])
         #expect(!unaware.canApply)
+    }
+
+    // spectra-scenario: top-row-order / a selection is applied / an unfinished change can be applied again
+    @Test func editorOffersApplyUntilTheChangeIsFinished() throws {
+        let store = MenuOrderStore(table: FakeTable(["A": 1]).table, file: scratchFile())
+        let hidden = CatalogIcon(key: FakeBar.key("D"), name: "左", symbol: "star", overflow: true)
+        let editor = ArrangementEditorModel(original: selection("A", "D"), order: store)
+        // A 不在清單中，無法確認它有沒有離開上排。
+        editor.populate([hidden])
+        #expect(!editor.canApply)
+        #expect(!editor.report(.left(0, unlisted: 1)))
+        #expect(editor.canApply && editor.message?.contains("留在上排") == false)
+        #expect(editor.report(.moved))
+        #expect(!editor.canApply)
+
+        // 略過還原之後重新開啟，上次的改寫屬於 A，現在的清單只有 D。
+        try store.apply(["A": 2], for: [FakeBar.key("A")], basis: ["A": 1])
+        let reopened = ArrangementEditorModel(original: selection("D"), order: store)
+        reopened.populate([hidden])
+        #expect(!reopened.changed && reopened.canApply)
     }
 
     @Test func editorOffersApplyWhileAnEarlierOrderIsNotRestored() throws {

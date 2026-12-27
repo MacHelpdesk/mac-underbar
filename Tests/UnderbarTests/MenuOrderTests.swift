@@ -177,6 +177,55 @@ struct MenuOrderTests {
         #expect(MenuOrder.changes(items, assigned: Set(["A", "D"].map(FakeBar.key)), table: table).isEmpty)
     }
 
+    // spectra-scenario: top-row-order / assigned icons are in the top row / an uncertain icon of the same app
+    @Test func anAppMovesOnlyWhenAllItsIconsAreCertain() {
+        // 由右到左 S2、B、S1 在上排，C 收起。S1 可能是 20 或 30。
+        let items = [
+            item("app.C", place: 0, left: true), item("app.S", place: 1, number: 1, total: 2),
+            item("app.B", place: 2), item("app.S", place: 3, number: 2, total: 2),
+        ]
+        let table = [
+            "status:S::right": 10.0, FakeBar.entry("B"): 15, "status:S::left": 20, "status:S::old": 30,
+            FakeBar.entry("C"): 40,
+        ]
+        let both = Set([1, 2].map { RowKey(source: "app.S", number: $0, total: 2) })
+        #expect(MenuOrder.changes(items, assigned: both, table: table).isEmpty)
+        let changes = MenuOrder.changes(items, assigned: both.union([FakeBar.key("B")]), table: table)
+        #expect(Set(changes.keys) == [FakeBar.entry("B")])
+    }
+
+    // spectra-scenario: top-row-order / assigned icons are in the top row / a collapsed icon follows its app
+    @Test func collapsedIconsOfAnAppGoTogether() {
+        // 由右到左 A、B 在上排，S2、S1 收起。只指定 S1，S2 也要在交界後面。
+        let items = [
+            item("app.S", place: 0, left: true, number: 1, total: 2),
+            item("app.S", place: 1, left: true, number: 2, total: 2), item("app.B", place: 2),
+            item("app.A", place: 3, width: 90),
+        ]
+        let table = [
+            FakeBar.entry("A"): 10.0, FakeBar.entry("B"): 20, "status:S::right": 30, "status:S::left": 40,
+        ]
+        let assigned: Set = [FakeBar.key("A"), RowKey(source: "app.S", number: 1, total: 2)]
+        let result = table.merging(MenuOrder.changes(items, assigned: assigned, table: table)) { $1 }
+        let order = result.sorted { $0.value < $1.value }.map(\.key)
+        #expect(order == [FakeBar.entry("B"), FakeBar.entry("A"), "status:S::right", "status:S::left"])
+    }
+
+    // spectra-scenario: top-row-order / assigned icons are in the top row / Control Center keeps its number
+    @Test func fixedIconsKeepTheirNumbers() {
+        let items = [
+            item("system.com.apple.menuextra.controlcenter", place: 0, left: true),
+            item("app.E", place: 1, left: true), item("app.D", place: 2, left: true, width: 90),
+            item("app.B", place: 3), item("app.A", place: 4),
+        ]
+        let table = [
+            FakeBar.entry("A"): 10.0, FakeBar.entry("B"): 20, FakeBar.entry("D"): 30, FakeBar.entry("E"): 40,
+            "module:ControlCenter": 50,
+        ]
+        let changes = MenuOrder.changes(items, assigned: Set(["A", "D", "E"].map(FakeBar.key)), table: table)
+        #expect(Set(changes.keys) == [FakeBar.entry("A")])
+    }
+
     private struct Icon {
         let source: String
         let entry: String
@@ -245,7 +294,7 @@ struct MenuOrderTests {
             let behind = row.indices.map { index in
                 row[index].isOverflow
                     && (chosen[index]
-                        || companion(index, 0..<index) { goes[$0] || (chosen[$0] && row[$0].isOverflow) })
+                        || companion(index, 0..<row.count) { goes[$0] || (chosen[$0] && row[$0].isOverflow) })
             }
 
             let changes = MenuOrder.changes(row, assigned: assigned, table: table)
@@ -255,8 +304,8 @@ struct MenuOrderTests {
                 #expect(changes.isEmpty, "\(label)")
                 continue
             }
-            // 不能確定交界在哪裡時，什麼都不改。
-            guard !changes.isEmpty else { continue }
+            // 有圖示對不到紀錄，才可能因為不能確定交界在哪裡而不動。其他沒有改變的，順序要原本就符合。
+            if changes.isEmpty, known.contains(false) { continue }
             let value: (Int) -> Double = { result[icons[$0].entry] ?? .nan }
             let stays = row.indices.filter { !row[$0].isOverflow && !goes[$0] }
             let left = row.indices.filter { row[$0].isOverflow && !behind[$0] && known[$0] }
@@ -287,10 +336,10 @@ struct MenuOrderTests {
             let untouched = table.filter { changes[$0.key] == nil }.values
             #expect(Set(changes.values).isDisjoint(with: untouched), "\(label)")
             // 同一個 App 的圖示之間，左右次序不變。
-            for (_, same) in Dictionary(grouping: row.indices.filter { known[$0] }, by: { icons[$0].source }) {
+            for (_, same) in Dictionary(grouping: row.indices, by: { icons[$0].source }) {
                 #expect(zip(same, same.dropFirst()).allSatisfy { value($0) <= value($1) }, "\(label)")
             }
-            changed += 1
+            if !changes.isEmpty { changed += 1 }
             if known.contains(false) { uncertainBars += 1 }
         }
         #expect(changed > 300 && uncertainBars > 50)
@@ -327,6 +376,15 @@ struct MenuOrderTests {
             let entries = MenuOrder.entries(items, in: own.merging([FakeBar.entry("C"): 30]) { $1 })
             #expect(entries == [items[0].id: FakeBar.entry("C")])
         }
+    }
+
+    // spectra-scenario: top-row-order / an app has several entries / an icon that only another display lists
+    @Test func countsIconsOfOtherDisplays() {
+        var other = item("app.S", place: 0, number: 1, total: 2)
+        other.place = nil
+        let here = item("app.S", place: 1, number: 2, total: 2)
+        #expect(MenuOrder.entries([other, here], in: ["status:S::left": 20]).isEmpty)
+        #expect(MenuOrder.entries([other, here], in: ["status:S::left": 20, "status:S::right": 10]).isEmpty)
     }
 
     // spectra-scenario: top-row-order / an app has several entries / a system icon as the neighbour

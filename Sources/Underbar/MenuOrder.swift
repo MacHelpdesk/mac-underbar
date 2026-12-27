@@ -68,6 +68,8 @@ enum MenuOrder {
         for index in row.indices {
             if let name = result[row[index].id], let value = table[name] { known[index] = (name, value) }
         }
+        // 同一個 App 的圖示要全部列在這個螢幕，才知道哪一筆紀錄是哪一個的。
+        func isComplete(_ indices: [Int]) -> Bool { row[indices[0]].rowKey?.total == indices.count }
         var open = Set<Int>()
         for (source, indices) in Dictionary(
             grouping: row.indices.filter { row[$0].appSource != nil },
@@ -76,7 +78,9 @@ enum MenuOrder {
             })
         {
             // 紀錄比圖示少，就不知道少的是哪一個圖示的。
-            guard let found = candidates[source], found.count >= indices.count else { continue }
+            guard let found = candidates[source], found.count >= indices.count, isComplete(indices) else {
+                continue
+            }
             if found.count == indices.count, Set(found.map(\.value)).count == found.count {
                 for (index, entry) in zip(indices, found) { known[index] = entry }
             } else {
@@ -115,6 +119,8 @@ enum MenuOrder {
             }
         }
         for (index, entry) in known { result[row[index].id] = entry.name }
+        // 只對到一部分時，移動它們會越過其餘的同伴，所以整個 App 都不動。
+        let partial = Set(row.indices.filter { known[$0] == nil }.compactMap { row[$0].appSource })
 
         let used = Set(result.values)
         let spare = table.filter { $0.key.hasPrefix("module:") && !used.contains($0.key) }.values
@@ -136,6 +142,10 @@ enum MenuOrder {
                 ranges[item.id] = first...last
             }
         }
+        for (index, entry) in known where row[index].appSource.map(partial.contains) ?? false {
+            result[row[index].id] = nil
+            ranges[row[index].id] = entry.value...entry.value
+        }
         return (result, ranges)
     }
 
@@ -146,6 +156,12 @@ enum MenuOrder {
 
     private static func rightToLeft(_ items: [StatusItem]) -> [StatusItem] {
         items.filter { $0.place != nil }.sorted { ($0.nativeX, $0.place ?? 0) > ($1.nativeX, $1.place ?? 0) }
+    }
+
+    /// 一般 App 的圖示由右到左的次序。順序表有沒有生效，看這個次序有沒有變。
+    static func sequence(_ items: [StatusItem]) -> [RowKey] {
+        (rightToLeft(items.filter { !$0.isOverflow }) + collapsed(items)).filter { $0.appSource != nil }
+            .compactMap(\.rowKey)
     }
 
     // MARK: - 排列
@@ -162,10 +178,10 @@ enum MenuOrder {
         let picked = pickedIcons(top: topItems, hidden: hiddenItems, assigned)
         let placed = items.compactMap { item -> Placed? in
             guard let entry = names[item.id], let value = table[entry], let place = item.place,
-                let source = item.rowKey?.source
+                let key = item.rowKey, canMove(key)
             else { return nil }
             return Placed(
-                entry: entry, value: value, width: item.width, place: place, source: source,
+                entry: entry, value: value, width: item.width, place: place, source: key.source,
                 isOverflow: item.isOverflow, isPicked: picked.contains(item.id))
         }.sorted { ($0.value, -$0.place) < ($1.value, -$1.place) }
 
@@ -230,10 +246,10 @@ enum MenuOrder {
             result.insert(item.id)
             sources.insert(source)
         }
+        sources.formUnion(hidden.filter(isAssigned).compactMap { $0.rowKey?.source })
         for item in hidden {
-            guard let source = item.rowKey?.source, isAssigned(item) || sources.contains(source) else { continue }
+            guard let source = item.rowKey?.source, sources.contains(source) else { continue }
             result.insert(item.id)
-            sources.insert(source)
         }
         return result
     }

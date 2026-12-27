@@ -22,8 +22,9 @@ struct MenuOrderTable {
         let host = kCFPreferencesAnyHost
         return MenuOrderTable(
             read: {
-                CFPreferencesSynchronize(domain, user, host)
-                guard let table = CFPreferencesCopyValue(key, domain, user, host) as? [String: Double],
+                // 同步失敗時，拿到的可能是舊的內容。
+                guard CFPreferencesSynchronize(domain, user, host),
+                    let table = CFPreferencesCopyValue(key, domain, user, host) as? [String: Double],
                     !table.isEmpty, table.values.allSatisfy(\.isFinite)
                 else { return nil }
                 return table
@@ -86,7 +87,8 @@ struct MenuOrderStore {
     /// 先存原值再改寫，寫入後重讀確認。`basis` 是計算時用的順序表，表已經不同就不寫。
     /// 系統沒有「內容未變才寫入」的介面，核對和寫入之間仍有極短的空窗。
     func apply(_ values: [String: Double], for keys: [RowKey], basis: [String: Double]) throws {
-        var state = try load()
+        let original = try load()
+        var state = original
         for (entry, value) in values {
             guard let found = basis[entry] else { throw Failure.changedElsewhere }
             let owned = state.changes[entry].flatMap { $0.applied == found ? $0.previous : nil }
@@ -94,13 +96,17 @@ struct MenuOrderStore {
         }
         state.keys = keys
         try save(state)
-        guard let current = table.read() else { throw Failure.refused }
+        // 還沒有寫入，紀錄就回到原本的樣子。這時表裡剛好有同一個數字，也不是 Underbar 寫的。
+        guard let current = table.read() else {
+            try save(original)
+            throw Failure.refused
+        }
         guard current == basis else {
-            try dropUnwritten()
+            try save(original)
             throw Failure.changedElsewhere
         }
         guard write(values, over: current) else {
-            try dropUnwritten()
+            try dropUnwritten(original.changes)
             throw Failure.refused
         }
     }
@@ -123,17 +129,25 @@ struct MenuOrderStore {
     }
 
     /// 只丟掉確定沒有寫進去的紀錄。讀不到順序表就全部留著，之後還能還原。
-    private func dropUnwritten() throws {
+    private func dropUnwritten(_ earlier: [String: Change]) throws {
         guard let current = table.read() else { return }
         try update { state in
-            state.changes = state.changes.filter { current[$0.key] == $0.value.applied }
+            state.changes = state.changes.merging(earlier) { new, _ in new }
+            for (entry, change) in state.changes where current[entry] != change.applied {
+                state.changes[entry] = earlier[entry].flatMap { current[entry] == $0.applied ? $0 : nil }
+            }
             if state.changes.isEmpty { state.keys = [] }
         }
     }
 
     private func load() throws -> State {
-        guard FileManager.default.fileExists(atPath: file.path) else { return State() }
-        return try PropertyListDecoder().decode(State.self, from: Data(contentsOf: file))
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return State()
+        }
+        return try PropertyListDecoder().decode(State.self, from: data)
     }
 
     private func update(_ change: (inout State) -> Void) throws {
@@ -171,7 +185,8 @@ enum MenuOrderAccess {
         return true
     }
 
-    enum Choice { case granted, cancelled, otherFile }
+    /// `once`：這次可以使用，但授權沒有存下來。
+    enum Choice { case granted, once, cancelled, otherFile }
 
     static func request(_ store: MenuOrderStore) -> Choice {
         let panel = NSOpenPanel()
@@ -185,15 +200,17 @@ enum MenuOrderAccess {
         guard url.standardizedFileURL == MenuOrderTable.file.standardizedFileURL else { return .otherFile }
         opened?.stopAccessingSecurityScopedResource()
         opened = url.startAccessingSecurityScopedResource() ? url : nil
-        remember(url, in: store)
-        return .granted
+        return remember(url, in: store) ? .granted : .once
     }
 
-    private static func remember(_ url: URL, in store: MenuOrderStore) {
-        guard
-            let bookmark = try? url.bookmarkData(
-                options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-        else { return }
-        try? store.setBookmark(bookmark)
+    @discardableResult
+    static func remember(_ url: URL, in store: MenuOrderStore) -> Bool {
+        do {
+            try store.setBookmark(
+                url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil))
+            return true
+        } catch {
+            return false
+        }
     }
 }
