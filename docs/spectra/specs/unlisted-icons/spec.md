@@ -10,11 +10,11 @@ macOS 27 lists the icons of the menu bar for other apps only as far as they fit.
 
 An app SHALL be found when it is running, none of its icons is in the inventory, and the order table has an entry of it whose number is not smaller than the number at the left end of the list. Each app SHALL be found once, in the order of the smallest of these numbers.
 
-All running copies with the same bundle ID are one app: their icons and the names of their executables count together. Each running program without a bundle ID is an app of its own. `com.apple.MenuBarAgent`, which owns the icons of macOS itself, is not an app here, so its icons and entries change nothing.
+All running copies with the same bundle ID are one app: their icons and the names of their executables count together. Each running program without a bundle ID is an app of its own. `com.apple.MenuBarAgent`, which owns the icons of macOS itself, is not an app here, so its icons and entries change nothing, also when they are the only collapsed icons.
 
-An entry belongs to an app when its name is the bundle ID of the app. It also belongs to it when its name is the name of an executable of the app and no other app has this name as its bundle ID or executable. An entry without a name belongs to no app, and SHALL change nothing.
+An entry belongs to an app when its name is the bundle ID of the app. It also belongs to it when its name is the name of an executable of the app and no other app has this name as its bundle ID or executable. An entry without a name, or with a value that is not a finite number, belongs to no app, and SHALL change nothing.
 
-The number at the left end SHALL be the largest of these: for each app with a collapsed icon on the previewed display, the n-th smallest number among its entries, where n is the number of its icons that this display lists. Whichever entries these icons have, one of them has at least this number. An app with fewer entries than listed icons gives no number. When no app gives a number, the result SHALL be unknown. When nothing is collapsed, everything fits, and no app SHALL be found.
+The number at the left end SHALL be the largest of these: for each app with a collapsed icon on the previewed display, the n-th smallest number among its entries, where n is the number of its icons that this display lists. Whichever entries these icons have, one of them has at least this number. An app with fewer entries than listed icons gives no number. When no app gives a number, the result SHALL be unknown. When no icon of an app is collapsed, everything fits, and no app SHALL be found.
 
 #### Scenario: the list is full
 
@@ -96,9 +96,9 @@ The number at the left end SHALL be the largest of these: for each app with a co
 ---
 ### Requirement: The order file is read only after it was selected
 
-Underbar SHALL read the order file for this only with the selection of the user. It SHALL read the file that is on the disk, and SHALL NOT write it or send changes to the system that keeps it. Without a selection, or when macOS does not accept the stored one, the result SHALL be that the file is needed. When nothing is collapsed, the file SHALL be neither read nor needed. When the file cannot be read, the result SHALL be unknown. The running apps SHALL be read only after the file was read.
+Underbar SHALL read the order file for this only with the selection of the user. It SHALL read the file that is on the disk, and SHALL NOT write it or send changes to the system that keeps it. Without a selection, or when macOS does not accept the stored one, the result SHALL be that the file is needed. When no icon of an app is collapsed, the file SHALL be neither read nor needed. The file can be selected while the icons are read. When the file cannot be read, the result SHALL be unknown. The running apps SHALL be read only after the file was read.
 
-The selection is the same one that adjusting the top row uses, and it is stored for both. The panel in which the file is selected SHALL say so. When another file is selected, the window SHALL say that it is not the order file. After the right file was selected, the icons SHALL be read again, as with the button 「重新讀取」, which also clears the current selection of icons. When a reading is already running, Underbar SHALL wait until it has ended and then read again. When the reading fails, its reason SHALL stay in the window. When it succeeds and the file is still needed, the window SHALL say that macOS did not open the file, and to start Underbar again. Otherwise, when the selection was not stored, it SHALL say that the file has to be selected again after the next start.
+The selection is the same one that adjusting the top row uses, and it is stored for both. The panel in which the file is selected SHALL say so. When another file is selected, the window SHALL say that it is not the order file. After the right file was selected, the icons SHALL be read again, as with the button 「重新讀取」, which also clears the current selection of icons. When a reading is already running, Underbar SHALL wait until it has ended and then read again. When the reading fails, its reason SHALL stay in the window. A message of a successful reading SHALL stay as well, in front of the following ones. When the reading succeeds and the file is still needed, the window SHALL say that macOS did not open the file, and to start Underbar again. Otherwise, when the selection was not stored, it SHALL say that the file has to be selected again after the next start.
 
 #### Scenario: the arrangement window reads the icons
 
@@ -117,6 +117,12 @@ The selection is the same one that adjusting the top row uses, and it is stored 
 - **WHEN** the apps are looked for
 - **THEN** no app is found, and neither the table nor the running apps were read
 
+##### Example: only icons of macOS are collapsed
+
+- **GIVEN** a collapsed icon of `com.apple.MenuBarAgent`, an icon of an app in the top row, and the file selected or not
+- **WHEN** the apps are looked for
+- **THEN** no app is found, and neither the table nor the running apps were read
+
 ##### Example: the table cannot be read
 
 - **GIVEN** a collapsed icon, a selected file, and a table that cannot be read
@@ -125,9 +131,9 @@ The selection is the same one that adjusting the top row uses, and it is stored 
 
 ##### Example: the saved file
 
-- **GIVEN** an order file with the entry A(100)
+- **GIVEN** an order file with the entry A(100), an entry of B and an entry without a name whose values are texts
 - **WHEN** the file is read for this, and read again after its content was damaged
-- **THEN** the first result is A(100) and the bytes of the file are the same as before, and the second result is that it cannot be read
+- **THEN** the first result is only A(100) and the bytes of the file are the same as before, and the second result is that it cannot be read
 
 #### Scenario: the file is selected
 
@@ -142,11 +148,12 @@ The selection is the same one that adjusting the top row uses, and it is stored 
 
 | selection | icons read again | result | message |
 | --------- | ---------------- | ------ | ------- |
-| cancelled | no | the file is needed | the earlier message |
-| another file | no | the file is needed | it is not the order file |
+| cancelled | not read | the file is needed | the earlier message |
+| another file | not read | the file is needed | it is not the order file |
 | stored | failed | the file is needed | the reason of the failed reading |
 | stored | yes | the file is needed | macOS did not open the file, start Underbar again |
 | not stored | yes | no app found | select it again after the next start |
+| not stored | yes, with a message | no app found | that message, then select it again after the next start |
 | stored | yes | no app found | none |
 
 ##### Example: a reading is already running
@@ -158,7 +165,7 @@ The selection is the same one that adjusting the top row uses, and it is stored 
 ---
 ### Requirement: The arrangement window names the apps
 
-The arrangement window SHALL show one row for the result, or none when no app was found. When apps were found, the row SHALL say how many apps may have icons that do not fit, and SHALL have a button that opens an explanation. The explanation SHALL list each of these apps with its icon and name, say that macOS does not list icons that do not fit and that Underbar cannot use them, and say that ending an app with an icon that is not needed makes room. When the file is needed, the row SHALL have a button that selects it, and SHALL NOT say that icons are missing. When the result is unknown, the row SHALL say that Underbar cannot tell, and SHALL have no button.
+The arrangement window SHALL show one row for the result, or none when no app was found. When apps were found, the row SHALL say how many apps may have icons that do not fit, and SHALL have a button that opens an explanation. The explanation SHALL list each of these apps with its icon and name, say that macOS does not list icons that do not fit and that Underbar cannot use them, and say that ending an app with an icon that is not needed makes room, and say that an app whose icon was turned off can be in the list. When the file is needed, the row SHALL have a button that selects it, and SHALL NOT say that icons are missing. When the result is unknown, the row SHALL say that Underbar cannot tell, and SHALL have no button.
 
 #### Scenario: the window shows the result
 
@@ -175,5 +182,5 @@ The arrangement window SHALL show one row for the result, or none when no app wa
 | ------ | ---- | ------ |
 | two apps | 可能有 2 個 App 的圖示排不下 | opens the explanation with both apps |
 | no app | no row | no row |
-| the file is needed | asks whether icons are missing | selects the file |
+| the file is needed | 少了圖示？macOS 不會列出排不下的圖示。 | selects the file |
 | unknown | 無法確定有沒有排不下的圖示。 | none |
