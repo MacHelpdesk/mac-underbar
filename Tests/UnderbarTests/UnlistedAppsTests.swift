@@ -16,10 +16,10 @@ private struct Bar {
     }
 
     /// 由左到右加入。`isListed` 是 false 時，只有其他螢幕看得到。
-    mutating func add(_ pid: pid_t, collapsed: Bool, isListed: Bool = true) {
+    mutating func add(_ pid: pid_t, collapsed: Bool, isListed: Bool = true, isSystem: Bool = false) {
         items.append(
             StatusItem(
-                id: UUID(), pid: pid, systemIdentifier: nil, label: nil, isOverflow: collapsed || !isListed,
+                id: UUID(), pid: pid, systemIdentifier: nil, label: nil, isSystem: isSystem, isOverflow: collapsed || !isListed,
                 nativeX: collapsed ? 500 : 600 + CGFloat(items.count) * 30, width: 24,
                 place: isListed ? items.count : nil))
     }
@@ -148,7 +148,7 @@ struct UnlistedAppsTests {
     // spectra-scenario: unlisted-icons / the list is full / the icons of macOS
     @Test func iconsOfMacOS() {
         var bar = Bar()
-        bar.add("com.apple.MenuBarAgent", collapsed: true)
+        bar.add(bar.run("com.apple.MenuBarAgent"), collapsed: true, isSystem: true)
         bar.add("a", collapsed: true)
         bar.run("c")
         #expect(bar.found(entries(["com.apple.MenuBarAgent": 300, "a": 100, "c": 200])) == ["c"])
@@ -232,6 +232,18 @@ struct UnlistedAppsTests {
         #expect(read == [])
     }
 
+    // spectra-scenario: unlisted-icons / the arrangement window reads the icons / only icons of macOS are collapsed
+    @Test func onlyIconsOfMacOS() {
+        var bar = Bar()
+        bar.add(bar.run("com.apple.MenuBarAgent"), collapsed: true, isSystem: true)
+        bar.add("t", collapsed: false)
+        for isAllowed in [false, true] {
+            let (result, read) = look(bar, isAllowed: isAllowed, table: entries(["t": 10]))
+            #expect(result == .found([]))
+            #expect(read == [])
+        }
+    }
+
     // spectra-scenario: unlisted-icons / the arrangement window reads the icons / the table cannot be read
     @Test func tableCannotBeRead() {
         var bar = Bar()
@@ -250,8 +262,8 @@ struct UnlistedAppsTests {
         let table = MenuOrderTable.preferences(at: file)
         #expect(table.saved() == nil)
 
-        let content = NSDictionary(dictionary: [MenuOrderTable.name: ["status:a::Item-0": 100.0]])
-        try content.write(to: file)
+        let content: [String: Any] = ["status:a::Item-0": 100.0, "status:::Item-0": "x", "status:b::Item-0": "x"]
+        try NSDictionary(dictionary: [MenuOrderTable.name: content]).write(to: file)
         let before = try Data(contentsOf: file)
         #expect(table.saved() == ["status:a::Item-0": 100])
         #expect(try Data(contentsOf: file) == before)
@@ -260,28 +272,50 @@ struct UnlistedAppsTests {
         #expect(table.saved() == nil)
     }
 
+    private struct Selection {
+        let choice: MenuOrderAccess.Choice
+        /// 重新讀取之後的訊息。沒有讀成時是失敗的原因。
+        var afterReading: String?
+        var isRead = true
+        let result: UnlistedApps.Result
+        let reads: Int
+        let message: String?
+    }
+
     // spectra-scenario: unlisted-icons / the file is selected / messages after the selection
-    @Test(arguments: [
-        (MenuOrderAccess.Choice.cancelled, true, UnlistedApps.Result.needsFile, String?.some("先前的訊息")),
-        (.otherFile, true, .needsFile, "選到的不是 com.apple.MenuBar.plist，無法找出排不下的圖示。"),
-        (.granted, false, .needsFile, "讀取失敗的原因"),
-        (.granted, true, .needsFile, "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。"),
-        (.once, true, .found([]), "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。"),
-        (.granted, true, .found([]), String?.none),
-    ])
-    @MainActor
-    func messageAfterSelection(
-        choice: MenuOrderAccess.Choice, wasRead: Bool, result: UnlistedApps.Result, message: String?
-    ) async {
-        let editor = ArrangementEditorModel(original: RowArrangement())
-        editor.message = "先前的訊息"
-        editor.unlistedApps = .needsFile
-        await editor.selectedOrderFile(choice) {
-            editor.message = wasRead ? nil : "讀取失敗的原因"
-            if wasRead { editor.unlistedApps = result }
-            return wasRead
+    @Test @MainActor
+    func messagesAfterSelection() async {
+        let notOpen = "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。"
+        let notStored = "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。"
+        let selections = [
+            Selection(choice: .cancelled, result: .needsFile, reads: 0, message: "先前的訊息"),
+            Selection(
+                choice: .otherFile, result: .needsFile, reads: 0,
+                message: "選到的不是 com.apple.MenuBar.plist，無法找出排不下的圖示。"),
+            Selection(
+                choice: .granted, afterReading: "失敗的原因", isRead: false, result: .needsFile, reads: 1,
+                message: "失敗的原因"),
+            Selection(choice: .granted, result: .needsFile, reads: 1, message: notOpen),
+            Selection(choice: .once, result: .found([]), reads: 1, message: notStored),
+            Selection(
+                choice: .once, afterReading: "讀不到還原紀錄。", result: .found([]), reads: 1,
+                message: "讀不到還原紀錄。" + notStored),
+            Selection(choice: .granted, result: .found([]), reads: 1, message: nil),
+        ]
+        for selection in selections {
+            let editor = ArrangementEditorModel(original: RowArrangement())
+            editor.message = "先前的訊息"
+            editor.unlistedApps = .needsFile
+            var reads = 0
+            await editor.selectedOrderFile(selection.choice) {
+                reads += 1
+                editor.message = selection.afterReading
+                editor.unlistedApps = selection.result
+                return selection.isRead
+            }
+            #expect(editor.message == selection.message)
+            #expect(reads == selection.reads)
         }
-        #expect(editor.message == message)
     }
 
     // spectra-scenario: unlisted-icons / the file is selected / a reading is already running
@@ -310,6 +344,7 @@ struct UnlistedAppsTests {
         #expect(found?.text == "可能有 2 個 App 的圖示排不下")
         #expect(found?.action == .explain(apps))
         #expect(UnlistedApps.Result.found([]).row == nil)
+        #expect(UnlistedApps.Result.needsFile.row?.text == "少了圖示？macOS 不會列出排不下的圖示。")
         #expect(UnlistedApps.Result.needsFile.row?.action == .selectFile)
         #expect(UnlistedApps.Result.unknown.row?.text == "無法確定有沒有排不下的圖示。")
         #expect(UnlistedApps.Result.unknown.row?.action == nil)

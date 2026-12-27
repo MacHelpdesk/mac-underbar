@@ -257,10 +257,11 @@ final class ArrangementEditorModel {
                 do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
             }
             guard await read() else { return }
+            // 重新讀取本身可能也有要說明的事，不能蓋掉。
             if unlistedApps == .needsFile {
-                message = String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。")
+                message = (message ?? "") + String(localized: "macOS 還沒有開放這個檔案。請重新開啟 Underbar，再試一次。")
             } else if choice == .once {
-                message = String(localized: "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。")
+                message = (message ?? "") + String(localized: "授權沒有存下來，下次開啟 Underbar 後要再選一次檔案。")
             }
         }
     }
@@ -594,7 +595,6 @@ private struct UnlistedAppsRow: View {
                 switch row.action {
                 case .selectFile:
                     Button("找出是哪些 App…") { Task { await editor.selectOrderFile() } }
-                        .disabled(editor.loading)
                 case .explain(let apps):
                     Button("查看是哪些 App") { explains.toggle() }
                         .popover(isPresented: $explains) { UnlistedAppsHelp(apps: apps) }

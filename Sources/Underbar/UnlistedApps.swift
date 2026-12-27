@@ -45,6 +45,8 @@ enum UnlistedApps {
     static func look(
         for items: [StatusItem], isAllowed: () -> Bool, table: () -> [String: Double]?, running: () -> [App]
     ) -> Result {
+        // macOS 自己的圖示不照順序表排進清單。
+        let items = items.filter { !$0.isSystem }
         guard items.contains(where: isCollapsed) else { return .found([]) }
         guard isAllowed() else { return .needsFile }
         guard let table = table(), let apps = find(items, table: table, running: running()) else { return .unknown }
@@ -61,7 +63,6 @@ enum UnlistedApps {
             numbers[String(name[..<end.lowerBound]), default: []].append(value)
         }
 
-        // macOS 自己的圖示不照順序表排進清單。
         let copies = Dictionary(grouping: running.filter { $0.bundleID != "com.apple.MenuBarAgent" }, by: \.identity)
         // 好幾個 App 都用同一個名稱時，看不出那筆紀錄是誰的。Bundle ID 只屬於一個 App。
         var owners = [String: Set<String>]()

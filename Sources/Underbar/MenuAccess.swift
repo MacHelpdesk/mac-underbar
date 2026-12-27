@@ -6,6 +6,8 @@ struct StatusItem: Identifiable, Sendable {
     let pid: pid_t
     let systemIdentifier: String?
     let label: String?
+    /// macOS 自己的圖示，例如電池。不一定有識別碼。
+    var isSystem = false
     var isOverflow = true
     var rowKey: RowKey?
     var nativeX: CGFloat = 0
@@ -147,7 +149,7 @@ actor MenuAccess {
             let item = StatusItem(
                 id: UUID(), pid: pid,
                 systemIdentifier: isSystem ? button.string(kAXIdentifierAttribute) : nil,
-                label: isSystem ? button.string(kAXDescriptionAttribute) : nil,
+                label: isSystem ? button.string(kAXDescriptionAttribute) : nil, isSystem: isSystem,
                 isOverflow: host.menu.isOverflowItem(rect), nativeX: rect.minX, width: rect.width,
                 place: items.count)
             if !isSystem, sources[pid] == nil {
